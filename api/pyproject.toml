@@ -1,0 +1,53 @@
+[project]
+name = "twiggy-api"
+version = "0.1.0"
+description = "Twiggy Commerce API, MCP server and Genie agent"
+readme = "README.md"
+authors = [
+    { name = "Aman Dalal", email = "amandalal56386@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "aiosqlite>=0.22.1",
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
+    "bcrypt>=5.1.0",
+    "email-validator>=2.4.0",
+    "fastapi>=0.168.4",
+    "httpx>=0.29.0",
+    "langchain-core>=1.9.6",
+    "langchain-google-genai>=4.6.0",
+    "langchain-mcp-adapters>=0.3.2",
+    "langgraph>=1.3.5",
+    "mcp>=1.9",
+    "pydantic-settings>=2.16.4",
+    "pyjwt>=2.8",
+    "sqlalchemy[asyncio]>=2.0",
+    "sse-starlette>=4.0.1",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+extend-exclude = ["src", "alembic/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC"]
+ignore = ["B008"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
+]

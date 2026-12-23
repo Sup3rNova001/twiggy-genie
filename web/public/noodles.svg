@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 390" fill="none">
+  <defs>
+    <pattern id="cloth" width="38" height="38" patternUnits="userSpaceOnUse">
+      <rect width="38" height="38" fill="#fff6da"/>
+      <path d="M0 9.5h38M9.5 0v38" stroke="#ed7245" stroke-opacity=".47" stroke-width="19"/>
+    </pattern>
+    <path id="star" d="M0-23Q2-2 19 0 2 2 0 23-2 2-19 0-2-2 0-23Z" fill="#ffbf25"/>
+    <g id="leaf">
+      <path d="M0 0Q-52-16-39-67-4-65 0 0Z" fill="#75a34c"/>
+      <path d="m-27-46 26 45"/>
+    </g>
+  </defs>
+  <path d="M32 296 204 213l248 88-179 81Z" fill="url(#cloth)"/>
+  <ellipse cx="245" cy="316" rx="144" ry="24" fill="#87391b" opacity=".2"/>
+  <g stroke="#432b1d" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round">
+    <use href="#star" x="90" y="105"/>
+    <use href="#star" transform="translate(415 155) scale(.78)"/>
+    <use href="#star" transform="translate(65 141) scale(.55)"/>
+    <path d="M129 117c-17-23 25-32 5-57m29 48c-10-20 20-25 10-44" stroke="#c88054" stroke-width="7"/>
+    <path d="M100 184q15 99 102 127l5 13q38 12 83 0l5-14q82-29 100-126" fill="#ea5128"/>
+    <ellipse cx="247" cy="184" rx="148" ry="43" fill="#fff6da"/>
+    <ellipse cx="247" cy="190" rx="132" ry="29" fill="#ffac24"/>
+    <g transform="translate(171 180)">
+      <use href="#leaf" transform="rotate(-23)"/>
+      <use href="#leaf" transform="rotate(27) scale(1.05)"/>
+      <use href="#leaf" transform="rotate(-49) scale(.78)"/>
+    </g>
+    <path d="M314 200c-22-9-18-49-1-66s48-22 58 6c13 38-16 66-57 60Z" fill="#fff9e1"/>
+    <circle cx="340" cy="161" r="19" fill="#ffae1b"/>
+    <path d="M202 77 451 11q9 0 6 11L206 84ZM192 86l271-31q10 1 5 12L192 93Z" fill="#975331"/>
+    <g stroke-width="15">
+      <path id="ramen" d="M154 188c43-43 46 48 68-5 10-24-22-41-6-70 14-26-13-33 2-39s6 13 16 29c18 27-15 44 4 75 13 21 3 32-28 21s-21-34 9-28 23 26 50 17c31-10 34-26 61-1m-73-6c-19-29 13-54-2-84-10-18-22-28-7-32s12 16 23 34c19 30-21 56 6 75q23 16 44 31m-72-3q15-13 36-2t29-17m-182 5q8-12 28 5t28-4"/>
+      <use href="#ramen" stroke="#ffc83e" stroke-width="7.5"/>
+    </g>
+    <g fill="#75a34c" stroke-width="3.5">
+      <path d="m171 157 14-7 6 12-14 6zm26 43 12-8 7 10-13 8zm88-45 10-11 11 10-10 10zm52 41 14-9 5 11-14 7z"/>
+    </g>
+    <path d="M99 182c4 49 288 56 296 0l-2 15c-22 53-262 53-292 1Z" fill="#fff5d7"/>
+    <path d="M123 232q33 64 96 73" stroke="#ff9265" stroke-width="8"/>
+    <path d="M203 258v10m89-10v10" stroke-width="11"/>
+    <path d="M232 269q16 24 32 0" stroke-width="6"/>
+    <path d="M178 273h10m119 0h10" stroke="#ffad83" stroke-width="9"/>
+    <path d="M206 311q42 10 87 0"/>
+    <path d="M360 305q28 12 53-30c12-22 42-6 25 17-25 35-65 27-78 13Z" fill="#e73f21"/>
+    <path d="M413 274q7-9 18-8 6-16 20-15l2 5q-13 2-15 13 7 9 5 14-5-6-13-5-2-7-17-4Z" fill="#649440"/>
+    <path d="M109 305q-36 11-53-21 33-14 53 21Z" fill="#699b48"/>
+    <path d="m80 296 29 9"/>
+  </g>
+</svg>

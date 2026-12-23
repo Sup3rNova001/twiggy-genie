@@ -1,0 +1,14 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Per-turn eval transcripts are local; publish aggregate measurements in the README.
+evals/results.json
+evals/results.md

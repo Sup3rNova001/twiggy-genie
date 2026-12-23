@@ -1,0 +1,81 @@
+import contextlib
+import logging
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.core.config import Settings, get_settings
+from app.core.db import SessionLocal, create_all
+from app.core.errors import DomainError
+from app.mcp.server import mcp
+from app.routers import auth, chat, commerce, group
+from app.services import simulator
+from app.services.seed import seed
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+settings = get_settings()
+
+mcp_app = mcp.streamable_http_app()
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_: FastAPI):
+    local = urlsplit(settings.resolved_public_base_url).hostname in {"localhost", "127.0.0.1", "test"}
+    if not local and settings.jwt_secret == Settings.model_fields["jwt_secret"].default:
+        raise RuntimeError("JWT_SECRET must be set to a strong random value outside local development.")
+    await create_all()
+    if settings.auto_seed:
+        async with SessionLocal() as session:
+            await seed(session)
+    async with simulator.running(), mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(
+    title="Twiggy API",
+    version="1.0.0",
+    description="Twiggy Commerce API + MCP server (/mcp) + Genie agent (/api/chat)",
+    lifespan=lifespan,
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["mcp-session-id", "WWW-Authenticate"],
+)
+
+
+@app.exception_handler(DomainError)
+async def domain_error_handler(_: Request, exc: DomainError):
+    return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(_: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=422,
+        content={
+            "ok": False,
+            "error": {"code": "VALIDATION_ERROR", "message": "Invalid request", "details": exc.errors()},
+        },
+    )
+
+
+@app.get("/health", tags=["meta"])
+async def health():
+    return {"ok": True}
+
+
+app.include_router(auth.router)
+app.include_router(commerce.router)
+app.include_router(group.router)
+app.include_router(chat.router)
+
+# MCP Streamable HTTP endpoint at /mcp (plus OAuth protected-resource metadata). Mounted last so the
+# FastAPI routes above take precedence.
+app.mount("/", mcp_app)
