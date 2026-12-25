@@ -13,6 +13,7 @@ import asyncio  # noqa: E402
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402
+from mcp.client.streamable_http import streamable_http_client  # noqa: E402
 
 from app.core.db import SessionLocal, create_all  # noqa: E402
 from app.main import app  # noqa: E402
@@ -54,6 +55,19 @@ def asgi_client_factory(headers=None, timeout=None, auth=None) -> httpx.AsyncCli
 async def client(ready_app):
     async with asgi_client_factory() as c:
         yield c
+
+
+def mcp_session(token: str):
+    """Streamable-HTTP MCP transport into the in-process app, authenticated as the owner of `token`."""
+    return streamable_http_client(
+        "http://test/mcp", http_client=asgi_client_factory(headers={"Authorization": f"Bearer {token}"})
+    )
+
+
+async def mint_token(client, **profile) -> str:
+    """Fresh eval user (POST /api/eval/token) with the given profile overrides; returns its bearer token."""
+    body = {"diet": "nonveg", "allergens": [], "city": "Bengaluru", "budget": 1000, **profile}
+    return (await client.post("/api/eval/token", json=body)).json()["token"]
 
 
 @pytest.fixture

@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import Field
@@ -29,6 +30,7 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-only-change-me-please-32-bytes-min"
     jwt_ttl_hours: int = 24 * 7
     public_base_url: str = "http://localhost:8000"
+    web_base_url: str = "http://localhost:5173"
     railway_public_domain: str | None = None
     port: int | None = Field(default=None, ge=1, le=65535)
     cors_origins: str = "*"
@@ -47,11 +49,20 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None
     google_api_key: str | None = None
     gemini_model: str = "gemini-2.5-flash"
+    gemini_fallback_model: str | None = None  # tried when the primary model keeps failing; unset = none
     mcp_url: str | None = None
     price_input_per_m: float = 0.30  # USD per 1M input tokens
     price_output_per_m: float = 2.50  # USD per 1M output tokens
     agent_max_steps: int = 12
     weather_enabled: bool = True
+    # Where Genie's conversation state lives. "auto" uses the database (Postgres, or the SQLite file) so
+    # chats survive a restart; "memory" keeps them in process memory only.
+    checkpointer: Literal["auto", "memory"] = "auto"
+    # Resilience: a model call is retried on 429/5xx/timeouts, never waiting past the budget in total.
+    llm_max_attempts: int = Field(default=4, ge=1, le=8)
+    llm_retry_base_seconds: float = Field(default=1.5, ge=0)
+    llm_retry_max_seconds: float = Field(default=8.0, ge=0)
+    llm_retry_budget_seconds: float = Field(default=20.0, ge=0)
 
     @property
     def db_url(self) -> str:

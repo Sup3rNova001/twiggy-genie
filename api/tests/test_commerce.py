@@ -1,10 +1,13 @@
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select, update
 
+from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.models import Dish, Order, OrderConfirmation, Restaurant
+from app.services import cart, catalog
 
 
 async def _dish(where, pred=lambda d: True) -> Dish:
@@ -78,11 +81,133 @@ async def test_add_to_cart_refuses_allergen_and_diet(client, make_user):
     assert (await client.get("/api/cart", headers=hv)).json()["item_count"] == 0
 
 
+async def test_allergen_outside_the_dish_tags_is_checked_by_name_and_disclosed(client, make_user):
+    # no Bengaluru restaurant serves fish, so use Hyderabad
+    open_in_hyderabad = [Restaurant.city == "Hyderabad", Restaurant.is_open.is_(True)]
+    fish = await _dish(open_in_hyderabad, lambda d: d.name.startswith("Fish Fry"))
+    other = await _dish(
+        [*open_in_hyderabad, Restaurant.id == fish.restaurant_id],
+        lambda d: "fish" not in d.name.lower() and d.veg_type == "veg",
+    )
+    h = await make_user(diet="nonveg", allergens=["fish"], city="Hyderabad")
+    refused = await client.post("/api/cart/items", json={"dish_id": fish.id}, headers=h)
+    assert refused.status_code == 422 and refused.json()["error"]["code"] == "DISH_NOT_ALLOWED"
+    menu = (await client.get(f"/api/restaurants/{fish.restaurant_id}/menu", headers=h)).json()
+    assert fish.id not in {d["dish_id"] for d in menu["dishes"]} and menu["hidden_unsafe_count"] > 0
+
+    assert (await client.post("/api/cart/items", json={"dish_id": other.id}, headers=h)).status_code == 200
+    cart = (await client.get("/api/cart", headers=h)).json()
+    assert any("fish" in w and "only dish names" in w for w in cart["warnings"])
+    preview = (await client.post("/api/orders/preview", headers=h)).json()
+    assert "only dish names" in preview["instructions"] and preview["allergens_checked"] == ["fish"]
+
+
 async def test_closed_restaurant_cannot_take_orders(client, make_user):
     closed = await _dish([Restaurant.id == "R013"])
     h = await make_user(diet="nonveg")
     r = await client.post("/api/cart/items", json={"dish_id": closed.id}, headers=h)
     assert r.status_code == 409 and r.json()["error"]["code"] == "RESTAURANT_CLOSED"
+
+
+async def test_a_closed_restaurant_is_reported_as_closed_not_as_missing(client, make_user):
+    h = await make_user(diet="nonveg", city="Bengaluru")
+    named = (await client.get("/api/restaurants", params={"q": "Spice Junction 13"}, headers=h)).json()
+    # looser matches are still offered, but the exact restaurant is reported closed rather than missing
+    assert named["partial_match"] and "R013" not in {x["restaurant_id"] for x in named["restaurants"]}
+    assert named["note"].startswith("Spice Junction 13 is closed right now")
+    listed = await client.get(
+        "/api/restaurants", params={"q": "Spice Junction 13", "include_closed": True}, headers=h
+    )
+    assert [(x["restaurant_id"], x["is_open"]) for x in listed.json()["restaurants"]] == [("R013", False)]
+    mumbai = await make_user(diet="nonveg", city="Mumbai")
+    only = (await client.get("/api/restaurants", params={"q": "26"}, headers=mumbai)).json()
+    assert only["count"] == 0 and only["note"].startswith("Urban Co 26 is closed right now")
+    nothing = (await client.get("/api/restaurants", params={"q": "zzzzqqq"}, headers=h)).json()
+    assert nothing["count"] == 0 and "closed" not in nothing["note"]
+
+
+async def test_restaurant_search_matches_what_a_user_types_not_only_restaurant_names(client, make_user):
+    h = await make_user(city="Bengaluru")
+    by_dish = (await client.get("/api/restaurants", params={"q": "dosa", "limit": 30}, headers=h)).json()
+    found = {r["restaurant_id"]: r for r in by_dish["restaurants"]}
+    # Chaat Hub 1 is not named after dosa; it is found through its Mysore Masala Dosa
+    assert "R001" in found and "dosa" not in found["R001"]["name"].lower()
+    assert found["R001"]["matching_dishes"]
+    assert all("dosa" in d["name"].lower() for d in found["R001"]["matching_dishes"])
+    async with SessionLocal() as s:
+        cuisine = (await s.get(Restaurant, "R001")).cuisine
+    by_cuisine = (await client.get("/api/restaurants", params={"q": cuisine, "limit": 30}, headers=h)).json()
+    assert "R001" in {r["restaurant_id"] for r in by_cuisine["restaurants"]}
+
+
+@pytest.mark.parametrize(
+    ("hours", "at", "open_"),
+    [
+        ("10:00-23:00", "10:00", True),
+        ("10:00-23:00", "22:59", True),
+        ("10:00-23:00", "23:00", False),
+        ("10:00-23:00", "09:59", False),
+        ("18:00-02:00", "23:30", True),  # overnight windows wrap past midnight
+        ("18:00-02:00", "01:59", True),
+        ("18:00-02:00", "02:00", False),
+        ("18:00-02:00", "12:00", False),
+        ("whenever", "03:00", True),  # hours we cannot read never close a restaurant
+    ],
+)
+def test_opening_hours_window(hours, at, open_):
+    hh, mm = map(int, at.split(":"))
+    now = datetime(2026, 1, 5, hh, mm, tzinfo=catalog.IST)
+    assert catalog.open_now(SimpleNamespace(open_hours=hours), now) is open_
+
+
+async def test_opening_hours_only_close_a_restaurant_when_enforcement_is_on(client, make_user, monkeypatch):
+    # every restaurant is outside its hours; the dataset's 10:00-23:00 would otherwise close the city at night
+    monkeypatch.setattr(catalog, "open_now", lambda r, now=None: False)
+    h = await make_user(diet="nonveg")
+    assert get_settings().enforce_open_hours is False
+    assert (await client.post("/api/cart/items", json={"dish_id": "D0001"}, headers=h)).status_code == 200
+    assert (await client.get("/api/restaurants", headers=h)).json()["count"] > 0
+
+    monkeypatch.setattr(get_settings(), "enforce_open_hours", True)
+    refused = await client.post("/api/cart/items", json={"dish_id": "D0001"}, headers=h)
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "RESTAURANT_CLOSED"
+    assert "opening hours" in refused.json()["error"]["message"]
+    assert (await client.get("/api/restaurants", headers=h)).json()["count"] == 0
+    everything = (await client.get("/api/restaurants", params={"include_closed": True}, headers=h)).json()
+    assert everything["count"] > 0 and not any(r["is_open"] for r in everything["restaurants"])
+
+
+async def test_an_add_is_applied_to_the_current_quantity_not_to_a_stale_read(client, make_user, monkeypatch):
+    h = await make_user(diet="nonveg")
+    body = {"dish_id": "D0001"}
+
+    async def quantity() -> int:
+        return (await client.get("/api/cart", headers=h)).json()["items"][0]["qty"]
+
+    async def add(**extra):
+        return await client.post("/api/cart/items", json={**body, **extra}, headers=h)
+
+    assert (await add()).status_code == 200
+    real_items, raced = cart._items, False
+
+    async def read_then_race(session, user_id):
+        # a second request lands after this one has read the cart and before it writes
+        nonlocal raced
+        snapshot = await real_items(session, user_id)
+        if not raced:
+            raced = True
+            assert (await add(qty=1)).status_code == 200
+        return snapshot
+
+    monkeypatch.setattr(cart, "_items", read_then_race)
+    assert (await add()).status_code == 200
+    assert await quantity() == 3  # 1 + the racing add + this one; a stale read would have given 2
+
+    # the per-dish cap holds even when the pre-check ran on a stale quantity
+    assert (await add(qty=16)).status_code == 200 and await quantity() == 19
+    raced = False
+    rejected = (await add()).json()
+    assert rejected["error"]["code"] == "INVALID_QUANTITY" and await quantity() == 20
 
 
 async def test_cart_is_single_restaurant(client, make_user):

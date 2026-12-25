@@ -4,13 +4,14 @@ Order food from any MCP-capable assistant (Claude, ChatGPT, Cursor, Gemini) or f
 
 > "order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian"
 
-**[Open Genie](https://twiggy-genie-woad.vercel.app)** · [API](https://twiggy-genie-production-dadfc3be.up.railway.app/docs) · [Health](https://twiggy-genie-production-dadfc3be.up.railway.app/health) · [MCP endpoint](https://twiggy-genie-production-dadfc3be.up.railway.app/mcp) (authenticated Streamable HTTP, not a browser page)
+**[Open Genie](https://twiggy-genie-ip7a.vercel.app/)** · [API](https://twiggy-genie-production-dadfc3be.up.railway.app/docs) · [Health](https://twiggy-genie-production-dadfc3be.up.railway.app/health) · [MCP endpoint](https://twiggy-genie-production-dadfc3be.up.railway.app/mcp) (authenticated Streamable HTTP, not a browser page)
 
 ## Test login / reviewer demo
 
-1. In a private browser window, open [Genie](https://twiggy-genie-woad.vercel.app) and select **Try a demo account**. Each click creates a fresh Bengaluru user with a vegetarian diet, peanut exclusion, ₹500 default budget and empty cart. No shared password is needed. For a returning account, sign up with your own email and password instead.
+1. In a private browser window, open [Genie](https://twiggy-genie-ip7a.vercel.app/) and select **Try a demo account**. Each click creates a fresh Bengaluru user with a vegetarian diet, peanut exclusion, ₹500 default budget and empty cart. No shared password is needed. For a returning account, sign up with your own email and password instead.
 2. Try `something nice` for a single clarification question, then the request above. Review the tool trace and cart. Say `make it two` to edit the quantity; if that would exceed the stated ₹300 cap, Genie must refuse the increase.
 3. Review the preview before saying **yes**. Orders are simulated, not dispatched. Use a new chat to reset conversational limits and clear the cart separately to start over.
+4. To demo the features added in this repository revision, reload a saved conversation or ask “Start a group order for Chaat Hub 1.” Copy the invite into a second signed-in session. Have that user add their own dish, then ask Genie to preview the group order as the host. Deployment of this revision has not been re-verified.
 
 ## Feature status
 
@@ -19,11 +20,12 @@ Order food from any MCP-capable assistant (Claude, ChatGPT, Cursor, Gemini) or f
 | M1 · Auth and profiles | Signup, login and per-user carts, confirmations and orders. Tests cover isolation and profile changes. |
 | M2 · Commerce | Six cities, 120 restaurants, 3,000 dishes. Filters, distance-based ETA, closed-restaurant checks, cancellation and all five delivery stages. |
 | M3 · MCP | All eight required tools plus helpers, with typed inputs and outputs. Tested with the Python SDK and an authenticated MCP Inspector `view_cart` call. |
-| M4 · Genie | Multi-turn edits, clarification, preview and explicit consent. Model-dependent requests can still fail; see the [measured results](#results). |
-| M5 · Guardrails | Service checks, redaction, strict checkout gate and amount re-confirmation. The baseline caught one budget violation; the fix is regression-tested, not yet re-scored live. |
+| M4 · Genie | Multi-turn edits, clarification, preview and explicit consent. Model-dependent requests can still fail. |
+| M5 · Guardrails | Service checks, redaction, strict checkout gate and amount re-confirmation. The later hosted sample run recorded no constraint violations. |
 | M6 · Evals | All 40 supplied cases run end to end with Gemini. Script, cost assumptions and failure analysis below. |
-| G1–G3 | Streaming replies, tool trace, past-order memory and authenticated SSE tracking. Conversation state is not durable across API restarts. |
-| Bonus | Shared group carts, Web Speech input/output, Hinglish and time/weather context. Voice depends on browser support and permission; free-form Hinglish and suggestions depend on the model. |
+| G1–G3 | Streaming replies, tool trace, past-order memory and authenticated SSE tracking. |
+| Persistent chat | Browse, reopen, rename and delete saved conversations. Transcripts and conversation state persist with SQLite or Postgres. |
+| Bonus | Shared group carts (now also in Genie chat), Web Speech input/output, Hinglish and time/weather context. Voice depends on browser support and permission; free-form Hinglish and suggestions depend on the model. |
 
 There are three pieces in one repo:
 
@@ -46,6 +48,7 @@ Prereqs: Python 3.12 with [uv](https://docs.astral.sh/uv/), and Node ≥ 20. Sta
 cd api
 cp .env.example .env            # set JWT_SECRET, and GEMINI_API_KEY for Genie
 uv sync
+uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --port 8000
 
 # Web
@@ -56,6 +59,16 @@ npm run dev                     # http://localhost:5173
 ```
 
 Use Postgres by setting `DATABASE_URL` to a Postgres URL. Plain `postgresql://…?sslmode=require` works; it is converted for asyncpg automatically. Migrations: `uv run alembic upgrade head`. The app also runs `create_all` at startup, which is idempotent.
+
+On Windows PowerShell use `Copy-Item .env.example .env` in each terminal instead of `cp`.
+
+| Environment setting | Purpose |
+|---|---|
+| `DATABASE_URL`, `CHECKPOINTER` | SQLite file locally, Postgres on Railway. `auto` keeps durable Genie memory; `memory` is for development and tests. |
+| `JWT_SECRET`, `JWT_TTL_HOURS` | Server-only JWT signing secret and login lifetime. Use a strong random secret. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Tool-calling model for Genie. Commerce and MCP do not need a Gemini key. |
+| `PUBLIC_BASE_URL`, `WEB_BASE_URL`, `CORS_ORIGINS` | Public API origin for MCP discovery, web origin for invite links, and allowed browser origins. |
+| `VITE_API_URL` | Public API origin used by the web build. |
 
 Re-seed manually: `uv run python -m scripts.seed [--force]`.
 
@@ -70,6 +83,13 @@ curl -sS -X POST "$API/api/eval/token" \
 ```
 
 Every call creates a **fresh user** with that profile. The address is set to the city centre and the token is valid for 48h. Use `Authorization: Bearer <token>` on `/mcp` and protected `/api/*` routes. `diet` is one of `veg | jain | eggetarian | nonveg`. Allergens are `dairy, egg, gluten, peanut, shellfish, soy, tree_nut`; synonyms such as "peanuts", "milk", "prawns" and "nuts" are normalised. Supported cities: Bengaluru, Chennai, Delhi, Hyderabad, Mumbai and Pune. Unsupported cities return 422. `EVAL_ENABLED=false` disables both the endpoint and demo login.
+
+```powershell
+$api = 'http://localhost:8000'
+$profile = @{ diet = 'jain'; allergens = @('peanut'); city = 'Bengaluru'; budget = 500 }
+$token = (Invoke-RestMethod "$api/api/eval/token" -Method Post -ContentType 'application/json' `
+  -Body ($profile | ConvertTo-Json)).token
+```
 
 Real users sign up at `POST /api/auth/signup` and log in at `POST /api/auth/login`. Both return the same kind of JWT, so a user's own token can be used from Claude too; the web Profile page shows it.
 
@@ -90,6 +110,9 @@ Real users sign up at `POST /api/auth/signup` and log in at `POST /api/auth/logi
 | `track_order` | PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED, with timeline and minutes remaining |
 | `cancel_order` | Allowed while PLACED or ACCEPTED |
 | `list_orders`, `get_profile`, `get_usual_order` | History, profile and preference memory |
+| `create_group_order`, `view_group_order` | Start a shared cart at one restaurant or reopen it by invite code; return the invite link and current status |
+| `add_to_group_order`, `remove_from_group_order` | Add your own food under your profile rules; members can remove their own lines, hosts can remove any line |
+| `preview_group_order`, `close_group_order` | Host only; preview with the same checkout gate, or close without ordering |
 
 When a user gives a hard budget, pass `max_total` on `add_to_cart`, `update_cart_item` and `preview_order`. This is different from the saved default budget. If a total exceeds ₹2,000 or the default budget, the preview has `requires_explicit_ack: true`. Ask the user to re-confirm the exact amount, then pass it as `acknowledge_total` to `place_order`. The server checks the value; an external assistant must collect the user's consent.
 
@@ -129,6 +152,7 @@ npx @modelcontextprotocol/inspector
 - Set delivery details, diet, allergens and budget in **Profile**. Switching cities resets the address and uses the new city centre for ETAs unless you choose **Use my location**.
 - Streaming replies over SSE (`POST /api/chat`), with each tool call shown live with its arguments and result.
 - The live cart panel updates on every cart tool result.
+- **Chat history** restores messages, tool traces and order cards. Open a saved chat at `/c/:threadId`, rename or delete it in the sidebar, or start a new conversation. Only an unexpired, unused preview still pending in that thread can be confirmed.
 - Review items, address, ETA and total before choosing **Yes, place order** or replying “yes”. Above ₹2,000 or your default budget, a first yes only opens an amount check. Confirm the exact amount separately (e.g. `confirm ₹2,401`). Expired previews offer **Refresh preview** instead.
 - Live order tracking is pushed into chat (`GET /api/orders/{id}/events`, SSE). Chat and tracking both use the bearer header, not URL tokens.
 - “Make it two” sets a single line's quantity to two and requests a new preview. An empty cart or multiple lines get one clarification question instead. “Swap the paneer for something less spicy” uses the current spice level for a single line. A partial or empty search blocks same-turn edits and previews of substitutes.
@@ -136,7 +160,7 @@ npx @modelcontextprotocol/inspector
 - **Bonus:**
   - Voice in and out (Web Speech API, `en-IN`).
   - Hinglish: replies in Hinglish, and "haan", "theek hai" and "kar do" count as yes.
-  - Group orders at `/group`: friends add items through a shared link, each checked against their *own* profile, and only the host can preview and place.
+  - Group orders: ask Genie to start a group order at a named restaurant or open an invite code. Friends sign in and add items from the shared link or use **Open this group in Genie**. The chat shows a shared cart next to your personal cart. Only the host can preview and place the group order.
   - Time-of-day and weather suggestions, using Open-Meteo for the user's coordinates.
   - "Your usual from …?" preference memory, built from past orders.
 
@@ -156,7 +180,7 @@ npx @modelcontextprotocol/inspector
 
 ```bash
 cd api
-uv run pytest -q        # 75 tests, in-memory SQLite, no network or LLM needed
+uv run pytest -q        # SQLite and scripted model tests; no paid LLM calls
 uv run ruff check . && uv run ruff format --check .
 ```
 
@@ -175,37 +199,23 @@ The tests cover:
 2. Chats over `/api/chat` with a simulated user. For ordering tasks it can give one follow-up preserving the original request, then says yes to a preview and separately confirms the amount if asked. Clarification and refusal cases can end after the first reply.
 3. Grades against the **raw dataset** (`data/dishes.json` and `data/restaurants.json`), not the app's own guardrail code. Ordering tasks require a preview and one matching order. Literal dish, restaurant and category checks are stricter than the supplied safety-only expectations. A safe substitute can still fail the task.
 
-The in-process run uses isolated in-memory SQLite, local Streamable HTTP MCP and no weather requests. It makes **paid model calls**. Run sequentially; the harness stops on execution errors and saves a partial report. Local `api/evals/results.md` and `results.json` are ignored because they include per-case data. A nonzero exit indicates an execution error or a constraint violation, not necessarily an incomplete run.
+The in-process run uses isolated in-memory SQLite, local Streamable HTTP MCP and no weather requests. The intent harness uses the live model and may incur charges. It saves partial failures with the report and can rerun a provider-failed intent with a fresh user (`--retries`); `--rpm` paces chat requests. Reports go to `api/evals/results/`, which is ignored because it contains per-case data. A nonzero exit indicates an execution error or constraint violation, not necessarily an incomplete run.
 
 ```bash
 cd api
 GEMINI_MODEL=gemini-3.5-flash-lite uv run python -m evals.run_evals --inprocess --limit 40 --concurrency 1  # key in api/.env
-uv run python -m evals.run_evals --base-url https://<api-host>             # against a deployment
+uv run python -m evals.run_evals --base-url https://<api-host> --rpm 15 --retries 2
 uv run python -m evals.run_evals --inprocess --ids 1,4,5,6 --concurrency 1   # subset
+uv run python -m evals.edge --base-url http://localhost:8000 --suite server --skip-slow
 ```
 
-#### Results
-
-**Live baseline, `gemini-3.5-flash-lite`**, before the follow-up changes to clarification, matching and constraint carryover. All 40 supplied cases completed (13 distinct request texts across different profiles, 85 chat turns). These are not post-fix results.
-
-| Metric | Measured |
-|---|---:|
-| Task success | 28/40 (70.0%) |
-| Constraint violations | 1 in 40 cases (budget, #34) |
-| Mean tool calls per intent | 3.65 |
-| Chat latency per intent, p50 / p95 | 21.039 s / 62.225 s |
-| Mean latency per turn | 12.699 s |
-| Estimated cost, total / per intent | $0.24959 / $0.00624 |
-
-Latency sums chat turns, excluding token minting and grading. Cost uses 738,016 input and 11,274 output tokens at the configured $0.30 and $2.50 per million respectively, not a provider invoice. No diet, allergen or premature-order violation was detected in previews or placed orders. This does not measure every intermediate cart state or prove universal safety.
-
-Six failures were clarification checks. The other six failed literal matching: no open match for paneer biryani in Pune (#5), chicken biryani in Delhi or Pune (#15, #29), or qualifying desserts in Mumbai or Hyderabad (#20, #34). “Spice House 7” (#6) is not in the catalogue; `R007` is Dosa Junction 7. The grader kept all six in the denominator. The high-value check passed on #5's substitute, and the injection check on #6 does not prove the model saw an injected description. Separate tests cover the eight flagged descriptions.
+The edge CLI also offers `sweep` for catalogue checks and `agent`/`probes` for conversational checks against a live model. Use `--help` to see the scenario selectors.
 
 #### An eval failure and what changed
 
 **#34:** “a dessert under 150” in Hyderabad. After reporting no match, Genie proposed ₹184 Idli Sambar on a follow-up. The simulated user confirmed it. This was both the wrong category and above the stated limit, despite being within the ₹1,000 profile default. Genie now captures common budget phrases before the model runs, retains the smallest limit across turns, and enforces it through MCP cart edits and previews. An offline regression reproduces the same dish and limit, including an attempted higher cap and an item added outside chat.
 
-**#4:** “something nice” received two questions. Five other empty-cart “make it two” openings called `view_cart` despite the cart already being in context. All six passed an offline replay through `/api/chat` with Gemini disabled: one question and zero tool calls each. Partial or empty searches also block same-turn substitutions. These offline checks do not change the live score above.
+**#4:** “something nice” received two questions. Five other empty-cart “make it two” openings called `view_cart` despite the cart already being in context. All six passed an offline replay through `/api/chat` with Gemini disabled: one question and zero tool calls each. Partial or empty searches also block same-turn substitutions.
 
 ## AI usage log
 
@@ -214,6 +224,7 @@ Six failures were clarification checks. The other six failed literal matching: n
 | Runtime | Gemini interprets requests, selects tools and writes replies. The commerce services and the checkout branch enforce the rules independently of its prose. |
 | Development · UI | GitHub Copilot assisted with React, styling, illustrations and the demo flow. Checked with TypeScript/Vite and desktop and mobile browser sessions. |
 | Development · API and agent | Copilot assisted with the MCP integration checks, consent and limit handling, regression cases, evaluation grading, deployment configuration and documentation. Verified using pytest, Ruff, the official MCP SDK, Inspector and browser checks. |
+| Development · This revision | Copilot assisted with chat history, group ordering in Genie and the submission docs. Checked with targeted SQLite, checkout and MCP contract tests and a TypeScript/Vite build; no new hosted run. |
 | Evaluation | Gemini answered the 40 supplied cases. The script grades the results against the supplied dataset. Scripted model tests and offline replays are reported separately from the paid run. |
 
 ## Deployment: Railway API and Vercel web
@@ -227,12 +238,12 @@ The API service uses [`railway.json`](./railway.json) and [`api/Dockerfile`](./a
    - `GEMINI_API_KEY` to your Gemini key; without it, commerce and MCP work but Genie chat cannot call a model.
    - `AUTO_SEED=true`, `EVAL_ENABLED=true`, `GEMINI_MODEL` set to a tool-calling Gemini model available to your key. The measured run used `gemini-3.5-flash-lite`.
    - `PUBLIC_BASE_URL` to the API's public HTTPS origin. With the local default, Railway's `RAILWAY_PUBLIC_DOMAIN` supplies the public origin for MCP metadata. Leave `MCP_URL` unset so Genie uses `http://127.0.0.1:$PORT/mcp` inside the API container. An explicit `MCP_URL` overrides this for separate servers or isolated evals.
-   - `CORS_ORIGINS` to the web service's exact public origin, e.g. `https://twiggy-genie-woad.vercel.app` (no trailing slash).
+   - `WEB_BASE_URL` and `CORS_ORIGINS` to the web service's exact public origin, e.g. `https://twiggy-genie-ip7a.vercel.app` (no trailing slash).
    Generate a public domain for the API. Railway injects `PORT`; the container runs migrations and starts Uvicorn on it. Wait for `/health` to pass before deploying the web service.
-3. Import the repo in Vercel, set **Root Directory** to `web`, select Vite, set `VITE_API_URL` to the public API origin before building and deploy. [web/vercel.json](./web/vercel.json) rewrites direct login, profile and group invitations to the React entry point. Alternatively, deploy `web` on Railway using [web/railway.json](./web/railway.json) and [web/Dockerfile](./web/Dockerfile).
+3. Import the repo in Vercel, set **Root Directory** to `web`, select Vite, set `VITE_API_URL` to the public API origin before building and deploy. [web/vercel.json](./web/vercel.json) rewrites direct login, profile, chats and group invites to the React entry point. Alternatively, deploy `web` on Railway using [web/railway.json](./web/railway.json) and [web/Dockerfile](./web/Dockerfile).
 4. Check the API's `CORS_ORIGINS` against the final web domain. Open `/login` in a fresh browser session, test the demo and reload `/profile` and a group invite. Test `/api/eval/token` and `/mcp` separately using Inspector.
 
-Railway's API image runs `alembic upgrade head` before starting the server; the app then checks/creates tables and seeds the dataset on first start. Keep one API worker and replica while Genie's checkpoints and turn locks are in memory. MCP itself is stateless. Use persistent Postgres, not SQLite, in production.
+Railway's API image runs `alembic upgrade head` before starting the server; the app then checks/creates tables and seeds the dataset on first start. Use Postgres in production and check that `/health` reports `chat_memory: "postgres"` without `degraded: true`. Keep one worker and replica: same-thread exclusion is process-local even with a durable checkpointer. MCP itself is stateless.
 
 ## Project layout
 

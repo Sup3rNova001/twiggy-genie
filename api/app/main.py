@@ -7,11 +7,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.agent import checkpointing
 from app.core.config import Settings, get_settings
 from app.core.db import SessionLocal, create_all
 from app.core.errors import DomainError
 from app.mcp.server import mcp
-from app.routers import auth, chat, commerce, group
+from app.routers import auth, chat, chats, commerce, group
 from app.services import simulator
 from app.services.seed import seed
 
@@ -30,7 +31,7 @@ async def lifespan(_: FastAPI):
     if settings.auto_seed:
         async with SessionLocal() as session:
             await seed(session)
-    async with simulator.running(), mcp.session_manager.run():
+    async with checkpointing.running(), simulator.running(), mcp.session_manager.run():
         yield
 
 
@@ -46,7 +47,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["mcp-session-id", "WWW-Authenticate"],
+    expose_headers=["mcp-session-id", "WWW-Authenticate", "Retry-After"],
 )
 
 
@@ -68,13 +69,15 @@ async def validation_error_handler(_: Request, exc: RequestValidationError):
 
 @app.get("/health", tags=["meta"])
 async def health():
-    return {"ok": True}
+    store = checkpointing.current()
+    return {"ok": True, "chat_memory": store.kind, **({"degraded": True} if store.degraded else {})}
 
 
 app.include_router(auth.router)
 app.include_router(commerce.router)
 app.include_router(group.router)
 app.include_router(chat.router)
+app.include_router(chats.router)
 
 # MCP Streamable HTTP endpoint at /mcp (plus OAuth protected-resource metadata). Mounted last so the
 # FastAPI routes above take precedence.

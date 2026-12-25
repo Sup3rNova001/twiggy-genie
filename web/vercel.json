@@ -2,6 +2,7 @@
   "rewrites": [
     { "source": "/login", "destination": "/index.html" },
     { "source": "/profile", "destination": "/index.html" },
+    { "source": "/c/:threadId", "destination": "/index.html" },
     { "source": "/group/:path*", "destination": "/index.html" }
   ]
 }

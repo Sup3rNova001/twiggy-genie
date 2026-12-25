@@ -1,9 +1,12 @@
 """Pydantic I/O models shared by REST endpoints and MCP tools (they become the MCP output schemas)."""
 
+import re
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+from app.services.guardrails import DIET_ALIASES
 
 Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
 OrderStatus = Literal["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"]
@@ -55,10 +58,51 @@ class AuthOut(BaseModel):
 
 
 class EvalTokenIn(BaseModel):
+    """Lenient on purpose: a test client should always get a token, so null, aliases such as "Vegetarian" and
+    amounts like "₹500" are coerced. Only a city we do not serve is still rejected."""
+
     diet: Diet = "nonveg"
     allergens: list[str] = []
     city: str = "Bengaluru"
     budget: int = Field(1000, ge=50, le=100000)
+
+    @field_validator("diet", mode="before")
+    @classmethod
+    def _diet(cls, value):
+        if value is None or value == "":
+            return "nonveg"
+        return DIET_ALIASES.get(value.strip().lower(), value) if isinstance(value, str) else value
+
+    @field_validator("allergens", mode="before")
+    @classmethod
+    def _allergens(cls, value):
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, list | tuple | set):
+            return [str(v) for v in value if v is not None]
+        return value
+
+    @field_validator("city", mode="before")
+    @classmethod
+    def _city(cls, value):
+        return "Bengaluru" if value is None or (isinstance(value, str) and not value.strip()) else value
+
+    @field_validator("budget", mode="before")
+    @classmethod
+    def _budget(cls, value):
+        if value is None or value == "":
+            return 1000
+        if isinstance(value, str):
+            found = re.search(r"\d[\d,]*(?:\.\d+)?", value)
+            if not found:
+                return value
+            value = found[0].replace(",", "")
+        try:
+            return min(max(round(float(value)), 50), 100000)
+        except (TypeError, ValueError, OverflowError):
+            return value
 
 
 class EvalTokenOut(BaseModel):

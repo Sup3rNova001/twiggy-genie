@@ -16,7 +16,7 @@ from app.models import CartItem, GroupCart, Order, OrderConfirmation, Profile, R
 from app.schemas import CartLine, OrderListOut, OrderOut, PreviewOut, TimelineEntry
 from app.services import cart as cart_svc
 from app.services import catalog, geo, simulator
-from app.services.guardrails import dish_block_reasons
+from app.services.guardrails import dish_block_reasons, untracked_notice
 
 
 @dataclass
@@ -67,11 +67,14 @@ async def _draft(
     rules: catalog.Rules,
     group_id: str | None,
     filters: catalog.DishFilters | None = None,
+    *,
+    group_diet: str | None = None,
+    group_allergens: list[str] | None = None,
 ) -> Draft:
     if group_id:
         from app.services import group as group_svc
 
-        return await group_svc.group_draft(session, user_id, group_id)
+        return await group_svc.group_draft(session, user_id, group_id, group_diet, group_allergens, filters)
     return await _cart_draft(session, user_id, profile, rules, filters)
 
 
@@ -120,7 +123,9 @@ async def preview_order(
 ) -> PreviewOut:
     settings = get_settings()
     rules = catalog.effective_rules(profile, diet, avoid_allergens)
-    draft = await _draft(session, user_id, profile, rules, group_id, filters)
+    draft = await _draft(
+        session, user_id, profile, rules, group_id, filters, group_diet=diet, group_allergens=avoid_allergens
+    )
     catalog.check_delivery(draft.restaurant, profile)
 
     subtotal = sum(line.line_total for line in draft.lines)
@@ -159,6 +164,8 @@ async def preview_order(
         "Show this preview (items, total, ETA, address) to the user and wait for an explicit 'yes'. "
         "Only then call place_order with this confirmation_id. "
     )
+    if notice := untracked_notice(rules.allergens):
+        instructions += f"Tell the user: {notice} "
     if reasons:
         instructions += (
             "This order needs an explicit re-confirmation of the amount ("

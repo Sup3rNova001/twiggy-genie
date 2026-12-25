@@ -83,7 +83,7 @@ async def seed(session: AsyncSession, force: bool = False) -> dict:
                 veg_type=d["veg_type"],
                 jain_friendly=_bool(d["jain_friendly"]),
                 spice_level=int(d["spice_level"]),
-                allergens=normalize_allergens(d.get("allergens") or []),
+                allergens=normalize_allergens(d.get("allergens") or [], strict=True),
                 price=int(d["price"]),
                 prep_minutes=int(d["prep_minutes"]),
                 rating=float(d["rating"]),

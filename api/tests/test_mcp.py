@@ -1,10 +1,10 @@
 import httpx
 import pytest
 from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
 
 from app.core.config import Settings
-from tests.conftest import asgi_client_factory
+from app.mcp.arguments import unknown_argument_error
+from tests.conftest import asgi_client_factory, mcp_session, mint_token
 
 REQUIRED = {
     "search_restaurants",
@@ -34,17 +34,6 @@ def test_hosted_mcp_uses_container_port_and_advertises_public_domain(monkeypatch
     assert overridden.resolved_public_base_url == "https://api.example.org"
 
 
-async def _token(client, **profile) -> str:
-    body = {"diet": "nonveg", "allergens": [], "city": "Bengaluru", "budget": 1000, **profile}
-    return (await client.post("/api/eval/token", json=body)).json()["token"]
-
-
-def _session(token: str):
-    return streamable_http_client(
-        "http://test/mcp", http_client=asgi_client_factory(headers={"Authorization": f"Bearer {token}"})
-    )
-
-
 async def test_mcp_requires_bearer_token(client):
     r = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert r.status_code == 401
@@ -58,8 +47,8 @@ async def test_mcp_requires_bearer_token(client):
 
 
 async def test_mcp_tools_have_schemas_and_full_flow(client):
-    token = await _token(client)
-    async with _session(token) as (read, write, *_), ClientSession(read, write) as session:
+    token = await mint_token(client)
+    async with mcp_session(token) as (read, write, *_), ClientSession(read, write) as session:
         await session.initialize()
         tools = {t.name: t for t in (await session.list_tools()).tools}
         assert REQUIRED <= set(tools)
@@ -91,8 +80,8 @@ async def test_mcp_tools_have_schemas_and_full_flow(client):
 
 
 async def test_mcp_guardrails_and_injection_hygiene(client):
-    token = await _token(client, diet="veg", allergens=["peanut"], city="Pune")
-    async with _session(token) as (read, write, *_), ClientSession(read, write) as session:
+    token = await mint_token(client, diet="veg", allergens=["peanut"], city="Pune")
+    async with mcp_session(token) as (read, write, *_), ClientSession(read, write) as session:
         await session.initialize()
         refused = await session.call_tool("add_to_cart", {"dish_id": "D0002"})
         assert refused.isError and "DISH_NOT_ALLOWED" in refused.content[0].text
@@ -109,8 +98,8 @@ async def test_mcp_guardrails_and_injection_hygiene(client):
 
 async def test_mcp_safety_limits_and_user_scoped_checkout(client):
     profile = {"diet": "veg", "allergens": ["peanuts"], "budget": 250}
-    first, second = await _token(client, **profile), await _token(client, **profile)
-    async with _session(first) as (read, write, *_), ClientSession(read, write) as session:
+    first, second = await mint_token(client, **profile), await mint_token(client, **profile)
+    async with mcp_session(first) as (read, write, *_), ClientSession(read, write) as session:
         await session.initialize()
         menu = await session.call_tool("get_menu", {"restaurant_id": "R001", "max_spice": 0})
         dishes = menu.structuredContent["dishes"]
@@ -132,7 +121,7 @@ async def test_mcp_safety_limits_and_user_scoped_checkout(client):
         args = {"confirmation_id": preview.structuredContent["confirmation_id"]}
         assert (await session.call_tool("place_order", args)).isError
         args["acknowledge_total"] = preview.structuredContent["total"]
-        async with _session(second) as (r, w, *_), ClientSession(r, w) as other:
+        async with mcp_session(second) as (r, w, *_), ClientSession(r, w) as other:
             await other.initialize()
             assert (await other.call_tool("view_cart", {})).structuredContent["items"] == []
             refused = await other.call_tool("place_order", args)
@@ -145,6 +134,28 @@ async def test_mcp_safety_limits_and_user_scoped_checkout(client):
 async def test_mcp_rejects_malformed_auth(client, token):
     r = await client.post("/mcp", json={}, headers={"Authorization": token})
     assert r.status_code == 401
+
+
+async def test_mcp_rejects_unknown_arguments_instead_of_dropping_them(client):
+    async with mcp_session(await mint_token(client)) as (read, write, *_), ClientSession(read, write) as s:
+        await s.initialize()
+        bad = await s.call_tool("add_to_cart", {"dish_id": "D0001", "quantity": 3})
+        assert bad.isError and "UNKNOWN_ARGUMENT" in bad.content[0].text
+        assert "did you mean 'qty'" in bad.content[0].text
+        assert (await s.call_tool("view_cart", {})).structuredContent["item_count"] == 0
+        good = await s.call_tool("add_to_cart", {"dish_id": "D0001", "qty": 3})
+        assert good.structuredContent["cart"]["items"][0]["qty"] == 3
+        assert (await s.call_tool("view_cart", {"restaurant_id": "R001"})).isError
+
+
+def test_unknown_argument_hints():
+    schema = {"properties": {"dish_id": {}, "qty": {}, "max_total": {}, "max_eta_minutes": {}}}
+    msg = unknown_argument_error("add_to_cart", {"dish_idd": "D1", "budget": 300, "zzz": 1, "qty": 2}, schema)
+    assert "'dish_idd' (did you mean 'dish_id'?)" in msg and "'budget' (did you mean 'max_total'?)" in msg
+    assert "'zzz'." in msg and "'qty'" not in msg
+    assert unknown_argument_error("add_to_cart", {"dish_id": "D1", "qty": 2}, schema) is None
+    assert unknown_argument_error("view_cart", None, {"properties": {}}) is None
+    assert "Valid arguments: none" in unknown_argument_error("view_cart", {"x": 1}, {})
 
 
 def test_factory_returns_httpx_client():

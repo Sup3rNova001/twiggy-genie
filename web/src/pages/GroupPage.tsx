@@ -4,7 +4,6 @@ import { Icon } from '../components/Icon'
 import { OrderTracker } from '../components/OrderTracker'
 import { PreviewCard } from '../components/PreviewCard'
 import { api, rupees, type Dish, type Group, type Order, type Preview, type Restaurant } from '../lib/api'
-import { useAuth } from '../lib/auth'
 
 /** Bonus: group orders. The host opens a shared cart; friends add items from the shared link, each checked
  *  against their OWN diet/allergens; only the host can preview and place, via the same confirmation flow. */
@@ -98,7 +97,6 @@ export function GroupStartPage() {
 
 export function GroupPage() {
   const { code = '' } = useParams()
-  const { user } = useAuth()
   const [group, setGroup] = useState<Group | null>(null)
   const [menu, setMenu] = useState<Dish[]>([])
   const [hidden, setHidden] = useState(0)
@@ -186,7 +184,7 @@ export function GroupPage() {
     })
 
   if (!group) return <div className="page">{error ? <div className="error">{error}</div> : 'Loading…'}</div>
-  const isHost = user?.id === group.host_user_id
+  const isHost = group.is_host
   const link = `${window.location.origin}/group/${group.share_code}`
 
   return (
@@ -195,7 +193,7 @@ export function GroupPage() {
         <div>
           <h1>{group.restaurant_name}</h1>
           <div className="muted small">
-            Status: {group.status} {isHost ? '· you are the host' : ''}
+            Status: {group.order_status || group.status} {isHost ? '· you are the host' : ''}
           </div>
         </div>
         <button
@@ -251,7 +249,7 @@ export function GroupPage() {
                   {i.name} × {i.qty}
                 </span>
                 <span>{rupees(i.line_total)}</span>
-                {(isHost || i.user_id === user?.id) && group.status === 'OPEN' && (
+                {(isHost || i.is_mine) && group.status === 'OPEN' && (
                   <button
                     className="icon"
                     aria-label={`Remove ${i.name} for ${i.member_name}`}
@@ -286,7 +284,7 @@ export function GroupPage() {
           {!isHost && <p className="tiny muted">The host reviews and places the order.</p>}
         </aside>
       </div>
-      <Link to="/">← Back to Genie</Link>
+      <Link to={`/?group=${encodeURIComponent(group.share_code)}`}>Open this group in Genie</Link>
     </div>
   )
 }

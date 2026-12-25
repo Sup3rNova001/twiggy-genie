@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import get_session
 from app.core.deps import CurrentUser, current_user
 from app.schemas import PreviewOut
-from app.services import group, orders
+from app.services import group
 
 router = APIRouter(prefix="/api/groups", tags=["group orders"])
 
@@ -27,8 +27,8 @@ async def create(
 
 
 @router.get("/{code}", response_model=group.GroupOut)
-async def get(code: str, _: CurrentUser = Depends(current_user), s: AsyncSession = Depends(get_session)):
-    return await group.get_group(s, code)
+async def get(code: str, cu: CurrentUser = Depends(current_user), s: AsyncSession = Depends(get_session)):
+    return await group.get_group(s, code, cu.id)
 
 
 @router.post("/{code}/items", response_model=group.GroupOut)
@@ -50,5 +50,4 @@ async def remove(
 
 @router.post("/{code}/preview", response_model=PreviewOut)
 async def preview(code: str, cu: CurrentUser = Depends(current_user), s: AsyncSession = Depends(get_session)):
-    g = await group.get_group(s, code)
-    return await orders.preview_order(s, cu.id, cu.profile, group_id=g.group_id)
+    return await group.preview_group(s, cu.id, cu.profile, code)

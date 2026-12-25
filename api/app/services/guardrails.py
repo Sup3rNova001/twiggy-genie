@@ -15,6 +15,10 @@ DIET_ALIASES = {
     "non-veg": "nonveg",
     "non veg": "nonveg",
     "non_veg": "nonveg",
+    "non-vegetarian": "nonveg",
+    "non vegetarian": "nonveg",
+    "nonvegetarian": "nonveg",
+    "omnivore": "nonveg",
     "veg": "veg",
     "vegetarian": "veg",
     "eggetarian": "eggetarian",
@@ -22,6 +26,8 @@ DIET_ALIASES = {
     "jain": "jain",
 }
 ALLERGENS = ("dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut")
+# Values are the tags we store. Tags outside ALLERGENS (fish, sesame, mustard) are not in the dish data, so
+# they are matched against dish names instead (see allergen_violations).
 ALLERGEN_ALIASES: dict[str, tuple[str, ...]] = {
     "dairy": ("dairy",),
     "milk": ("dairy",),
@@ -40,8 +46,14 @@ ALLERGEN_ALIASES: dict[str, tuple[str, ...]] = {
     "prawns": ("shellfish",),
     "shrimp": ("shellfish",),
     "crab": ("shellfish",),
+    "seafood": ("shellfish", "fish"),
+    "fish": ("fish",),
+    "sesame": ("sesame",),
+    "mustard": ("mustard",),
     "soy": ("soy",),
     "soya": ("soy",),
+    "soybean": ("soy",),
+    "soybeans": ("soy",),
     "tree_nut": ("tree_nut",),
     "tree nut": ("tree_nut",),
     "tree nuts": ("tree_nut",),
@@ -56,6 +68,14 @@ ALLERGEN_ALIASES: dict[str, tuple[str, ...]] = {
     "nuts": ("tree_nut", "peanut"),
     "nut": ("tree_nut", "peanut"),
 }
+MAX_UNTRACKED_ALLERGENS = 20
+_NO_ALLERGEN = re.compile(
+    r"(?:no|none|nil|null|nothing|n/?a|not applicable)?(?: known)?(?: food)?(?: allerg(?:y|ies|ens?))?"
+)
+_QUALIFIERS = re.compile(
+    r"^(?:no|without|avoid|allergic to) | (?:allergy|allergies|allergic|intolerance|intolerant|free)$"
+)
+_ALLERGEN_SPLIT = re.compile(r"\s*(?:[,;|/&]|\band\b)\s*")
 
 
 def normalize_diet(diet: str | None) -> str | None:
@@ -67,19 +87,70 @@ def normalize_diet(diet: str | None) -> str | None:
     return value
 
 
-def normalize_allergens(values: Iterable[str] | None) -> list[str]:
-    out: set[str] = set()
-    for raw in values or []:
-        key = str(raw).strip().lower().replace("_", " ") if raw else ""
-        if not key:
+def _clean_allergen(raw: object) -> str:
+    return _QUALIFIERS.sub("", re.sub(r"[\s_\-]+", " ", str(raw).strip().lower())).strip()
+
+
+def _allergen_tags(key: str) -> tuple[str, ...] | None:
+    for variant in (key, key.replace(" ", "_"), key.replace(" ", "-"), key.replace(" ", "")):
+        if variant in ALLERGEN_ALIASES:
+            return ALLERGEN_ALIASES[variant]
+    return None
+
+
+def normalize_allergens(values: Iterable[str] | str | None, *, strict: bool = False) -> list[str]:
+    """Map allergen words to stored tags. 'None'/empty mean no allergen, and words we do not know are kept as
+    lowercase terms (matched against dish names) so a profile is never rejected. strict=True is for trusted
+    data such as the seed, where an unknown tag is a bug."""
+    items = [values] if isinstance(values, str) else (values or [])
+    found: set[str] = set()
+    for raw in items:
+        text = str(raw).strip().lower()
+        if _NO_ALLERGEN.fullmatch(text):
             continue
-        mapped = ALLERGEN_ALIASES.get(key) or ALLERGEN_ALIASES.get(key.replace(" ", "_"))
-        if mapped is None:
-            raise DomainError(
-                "INVALID_ALLERGEN", f"Unknown allergen '{raw}'. Known allergens: {', '.join(ALLERGENS)}."
-            )
-        out.update(mapped)
-    return sorted(out)
+        for part in _ALLERGEN_SPLIT.split(text):
+            key = _clean_allergen(part)
+            if _NO_ALLERGEN.fullmatch(key):
+                continue
+            mapped = _allergen_tags(key)
+            if strict and (mapped is None or not set(mapped) <= set(ALLERGENS)):
+                raise DomainError(
+                    "INVALID_ALLERGEN", f"Unknown allergen '{raw}'. Known allergens: {', '.join(ALLERGENS)}."
+                )
+            if mapped is not None:
+                found.update(mapped)
+            elif term := re.sub(r"[^a-z0-9 ]", "", key).strip()[:40]:
+                found.add(term)
+    if len(untracked_allergens(found)) > MAX_UNTRACKED_ALLERGENS:
+        raise DomainError(
+            "INVALID_ALLERGEN", f"At most {MAX_UNTRACKED_ALLERGENS} extra allergens are supported."
+        )
+    return sorted(found)
+
+
+def untracked_allergens(allergens: Iterable[str]) -> list[str]:
+    """Allergens the dish data carries no tag for; they can only be checked against dish names."""
+    return sorted(set(allergens) - set(ALLERGENS))
+
+
+def untracked_notice(allergens: Iterable[str]) -> str | None:
+    terms = untracked_allergens(allergens)
+    if not terms:
+        return None
+    return (
+        f"Twiggy's dish data has no allergen tag for {', '.join(terms)}, so only dish names were checked. "
+        "Ask the restaurant to confirm before eating."
+    )
+
+
+def _tokens(text: str) -> list[str]:
+    return [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.findall(r"[a-z0-9]+", text.lower())]
+
+
+def _name_mentions(term: str, name_tokens: list[str]) -> bool:
+    wanted = _tokens(term)
+    n = len(wanted)
+    return n > 0 and any(name_tokens[i : i + n] == wanted for i in range(len(name_tokens) - n + 1))
 
 
 def stricter_diet(*diets: str | None) -> str:
@@ -104,11 +175,17 @@ def diet_violation(veg_type: str, jain_friendly: bool, diet: str) -> str | None:
     return None
 
 
-def allergen_violations(dish_allergens: Iterable[str], veg_type: str, avoid: Iterable[str]) -> list[str]:
+def allergen_violations(
+    dish_allergens: Iterable[str], veg_type: str, avoid: Iterable[str], dish_name: str = ""
+) -> list[str]:
     avoid_set = set(avoid)
     hits = sorted(set(dish_allergens) & avoid_set)
     if "egg" in avoid_set and veg_type == "egg" and "egg" not in hits:
         hits.append("egg")
+    untracked = untracked_allergens(avoid_set)
+    if untracked and dish_name:
+        name_tokens = _tokens(dish_name)
+        hits.extend(term for term in untracked if _name_mentions(term, name_tokens))
     return hits
 
 
@@ -117,7 +194,7 @@ def dish_block_reasons(dish, diet: str, avoid_allergens: Iterable[str]) -> list[
     dv = diet_violation(dish.veg_type, dish.jain_friendly, diet)
     if dv:
         reasons.append(f"diet: {dv}")
-    hits = allergen_violations(dish.allergens or [], dish.veg_type, avoid_allergens)
+    hits = allergen_violations(dish.allergens or [], dish.veg_type, avoid_allergens, dish.name)
     if hits:
         reasons.append(f"allergen: contains {', '.join(hits)}")
     return reasons

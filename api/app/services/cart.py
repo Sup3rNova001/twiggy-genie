@@ -3,7 +3,8 @@
 import hashlib
 import json
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -11,14 +12,36 @@ from app.core.errors import Conflict, DomainError, GuardrailViolation
 from app.models import CartItem, Profile
 from app.schemas import CartLine, CartMutationOut, CartOut
 from app.services import catalog, geo
-from app.services.guardrails import dish_block_reasons
+from app.services.guardrails import dish_block_reasons, untracked_notice
 
 DELIVERY_FEE = 0  # prices are all-inclusive; free delivery keeps budget maths transparent
 
 
 async def _items(session: AsyncSession, user_id: str) -> list[CartItem]:
-    rows = await session.scalars(select(CartItem).where(CartItem.user_id == user_id).order_by(CartItem.id))
-    return list(rows.unique().all())
+    # populate_existing: a line changed by an atomic UPDATE must not be shown from the identity map.
+    query = (
+        select(CartItem)
+        .where(CartItem.user_id == user_id)
+        .order_by(CartItem.id)
+        .execution_options(populate_existing=True)
+    )
+    return list((await session.scalars(query)).unique().all())
+
+
+async def _add_to_line(session: AsyncSession, user_id: str, dish_id: str, qty: int) -> int | None:
+    """Add `qty` to the user's line for a dish in one statement, so parallel adds all count.
+
+    Returns the new quantity, or None when that would pass the per-item cap (the line is left as is).
+    """
+    table = CartItem.__table__
+    insert = postgresql.insert if session.get_bind().dialect.name == "postgresql" else sqlite.insert
+    stmt = insert(CartItem).values(user_id=user_id, dish_id=dish_id, qty=qty)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=[table.c.user_id, table.c.dish_id],
+        set_={"qty": table.c.qty + stmt.excluded.qty},
+        where=table.c.qty + stmt.excluded.qty <= get_settings().max_qty_per_item,
+    ).returning(table.c.qty)
+    return await session.scalar(stmt)
 
 
 def cart_hash(lines: list[tuple[str, int, int]]) -> str:
@@ -73,6 +96,8 @@ async def view_cart(session: AsyncSession, user_id: str, profile: Profile) -> Ca
     total = subtotal + DELIVERY_FEE
     eta = geo.eta_minutes(max(i.dish.prep_minutes for i in items), catalog.distance_km(r, profile))
     warnings = budget_warnings(total, profile)
+    if notice := untracked_notice(profile.allergens or []):
+        warnings.append(notice)
     accepting, reason = catalog.accepting_orders(r)
     if not accepting:
         warnings.append(reason)
@@ -157,11 +182,10 @@ async def add_to_cart(
     existing = next((i for i in items if i.dish_id == dish.id), None)
     if existing:
         _check_qty(existing.qty + qty)
-        existing.qty += qty
-        new_qty = existing.qty
-    else:
-        session.add(CartItem(user_id=user_id, dish_id=dish.id, qty=qty))
-        new_qty = qty
+    new_qty = await _add_to_line(session, user_id, dish.id, qty)
+    if new_qty is None:  # a parallel add filled the line after the check above
+        max_qty = get_settings().max_qty_per_item
+        raise DomainError("INVALID_QUANTITY", f"Quantity must be between 1 and {max_qty}.")
     await session.commit()
     cart = await view_cart(session, user_id, profile)
     return CartMutationOut(message=f"Added {qty} x {dish.name} (now {new_qty} in cart).", cart=cart)
@@ -195,7 +219,9 @@ async def update_cart_item(
             catalog.check_delivery(item.dish.restaurant, profile)
             subtotal = sum(i.qty * i.dish.price for i in items)
             check_max_total(subtotal + (qty - item.qty) * item.dish.price + DELIVERY_FEE, max_total)
-        item.qty = qty
+        changed = await session.execute(update(CartItem).where(CartItem.id == item.id).values(qty=qty))
+        if changed.rowcount == 0:  # removed by a parallel request
+            raise DomainError("NOT_IN_CART", f"Dish {dish_id} is not in the cart.")
         msg = f"{item.dish.name} quantity set to {qty}."
     await session.commit()
     return CartMutationOut(message=msg, cart=await view_cart(session, user_id, profile))

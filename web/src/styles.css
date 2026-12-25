@@ -108,6 +108,15 @@ button.small { padding: 9px 14px; }
 /* Chat */
 .chat-layout, .group-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(295px, 26vw, 360px); gap: clamp(18px, 2.5vw, 36px); }
 .chat-layout { height: calc(100dvh - var(--bar)); padding-block: clamp(14px, 3.5vh, 36px) 14px; }
+.chat-layout { grid-template-columns: minmax(145px, 195px) minmax(0, 1fr) clamp(245px, 24vw, 335px); }
+.chat-history, .chat-side { min-width: 0; min-height: 0; overflow: auto; }
+.history-content { display: grid; gap: 10px; }
+.history-content nav { display: grid; gap: 4px; }
+.history-content a { display: grid; gap: 3px; padding: 8px; border-radius: 10px; }
+.history-content a:is([aria-current], :hover) { background: var(--peach); }
+.history-content a span, .history-content a strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-toggle { display: none; }
+.chat-group { display: grid; gap: 8px; padding: 12px; margin-bottom: 10px; }
 .chat, #cart { min-height: 0; min-width: 0; }
 .chat { display: flex; flex-direction: column; }
 .messages, #cart { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
@@ -139,6 +148,7 @@ button.small { padding: 9px 14px; }
 .composer input { border: none; padding: 8px; outline: none; background: transparent; }
 .send { width: 44px; height: 44px; border-radius: 50%; flex: none; padding: 0; }
 .hint { text-align: center; margin-top: 10px; }
+.quick { justify-content: center; margin-bottom: 10px; }
 .msg { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; max-width: 92%; margin-bottom: 24px; }
 .msg > * { max-width: 100%; }
 .msg.user { margin-left: auto; align-items: flex-end; max-width: 82%; }
@@ -214,7 +224,7 @@ details > p { margin-block: 10px; }
 @media (max-width: 1000px) {
   .hero h1 { font-size: 4vw; }
   .city { display: none; }
-  .chat-layout { grid-template-columns: minmax(0, 1fr) 270px; }
+  .chat-layout { grid-template-columns: 145px minmax(0, 1fr) 245px; }
   .panel { padding: 16px; }
   .suggestions { gap: 8px; }
   .suggest { font-size: .875rem; }
@@ -229,10 +239,13 @@ details > p { margin-block: 10px; }
   .brand { font-size: 1.3rem; gap: 7px; }
   .brand img { width: 32px; height: 32px; }
   .bar nav a { font-size: .86rem; padding: 9px 12px; }
-  .chat-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; padding-block: 12px max(10px, env(safe-area-inset-bottom)); }
+  .chat-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); gap: 12px; padding-block: 12px max(10px, env(safe-area-inset-bottom)); }
+  .history-toggle { display: flex; width: 100%; }
+  .chat-history:not(.history-open) .history-content { display: none; }
+  .history-content { max-height: 30dvh; overflow: auto; padding-block: 8px 0; }
   .mobile-cart { display: flex; font-size: .86rem; padding: 9px 16px; }
   .mobile-cart > svg:last-child { margin-left: auto; }
-  .chat-layout:not(.show-cart) #cart, .show-cart .chat { display: none; }
+  .chat-layout:not(.show-cart) .chat-side, .show-cart .chat { display: none; }
   .hero h1 { font-size: 6.1vw; }
   .hero img { max-height: 210px; }
   .profile-grid, .group-layout { grid-template-columns: minmax(0, 1fr); }

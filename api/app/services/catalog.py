@@ -130,6 +130,15 @@ def accepting_orders(r: Restaurant) -> tuple[bool, str | None]:
     return True, None
 
 
+def closed_note(names: list[str]) -> str:
+    listed = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    verb = "is" if len(names) == 1 else "are"
+    return (
+        f"{listed} {verb} closed right now and cannot take orders. Say so, and offer an open alternative "
+        "(or pass include_closed=true to look at what it serves)."
+    )
+
+
 def check_delivery(r: Restaurant, profile: Profile) -> None:
     accepting, why = accepting_orders(r)
     if not accepting:
@@ -379,10 +388,10 @@ async def search_restaurants(
         max_spice=filters.max_spice,
     )
 
-    def collect(require_all: bool) -> list[RestaurantSummary]:
+    def collect(require_all: bool, with_closed: bool = include_closed) -> list[RestaurantSummary]:
         out: list[RestaurantSummary] = []
         for r in restaurants:
-            if not include_closed and not accepting_orders(r)[0]:
+            if not with_closed and not accepting_orders(r)[0]:
                 continue
             if filters.cuisine and filters.cuisine.strip().lower() not in r.cuisine.lower():
                 continue
@@ -412,6 +421,8 @@ async def search_restaurants(
     results = collect(require_all=True)
     note = None
     partial = False
+    # An exact match that is closed must be reported, not hidden behind looser matches or "no results".
+    closed = [] if include_closed or results else [s.name for s in collect(True, True) if not s.is_open]
     if not results and len(tokens) > 1:
         results = collect(require_all=False)
         if results:
@@ -422,6 +433,8 @@ async def search_restaurants(
             "No open restaurants match these filters with dishes safe for the user's diet and allergens "
             f"(diet={rules.diet}, avoiding={rules.allergens or 'none'})."
         )
+    if closed:
+        note = f"{closed_note(closed)} {note}" if note else closed_note(closed)
     key = {
         "eta": lambda s: (s.eta_minutes, -s.rating),
         "distance": lambda s: (s.distance_km, -s.rating),

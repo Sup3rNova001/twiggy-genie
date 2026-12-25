@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -159,7 +160,7 @@ class GroupCart(Base):
     share_code: Mapped[str] = mapped_column(String(16), unique=True, index=True)
     host_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"))
-    status: Mapped[str] = mapped_column(String(16), default="OPEN")  # OPEN | ORDERED
+    status: Mapped[str] = mapped_column(String(16), default="OPEN")  # OPEN | ORDERED | CLOSED
     order_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -178,3 +179,37 @@ class GroupItem(Base):
     qty: Mapped[int] = mapped_column(Integer, default=1)
 
     dish: Mapped[Dish] = relationship(lazy="joined")
+
+
+class ChatThread(Base):
+    """One conversation with Genie, as the history view shows it. Genie's own working memory for the same
+    conversation is a LangGraph checkpoint keyed `<user_id>:<thread_id>` (see app.agent.checkpointing)."""
+
+    __tablename__ = "chat_threads"
+    __table_args__ = (
+        UniqueConstraint("user_id", "thread_id", name="uq_chat_threads_user_thread"),
+        Index("ix_chat_threads_user_updated", "user_id", "updated_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    thread_id: Mapped[str] = mapped_column(String(64))  # the id clients use; unique per user, not globally
+    title: Mapped[str] = mapped_column(String(120), default="")
+    snippet: Mapped[str] = mapped_column(String(200), default="")  # the latest message, for the list view
+    message_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+    __table_args__ = (UniqueConstraint("thread_pk", "seq", name="uq_chat_messages_thread_seq"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    thread_pk: Mapped[int] = mapped_column(ForeignKey("chat_threads.id", ondelete="CASCADE"))
+    seq: Mapped[int] = mapped_column(Integer)  # 1-based position within the thread
+    role: Mapped[str] = mapped_column(String(12))  # user | assistant
+    text: Mapped[str] = mapped_column(Text, default="")
+    events: Mapped[list[dict]] = mapped_column(JSON, default=list)  # compact tool trace, preview, order
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)  # usage, latency, awaiting_* flags, error
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

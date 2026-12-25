@@ -11,7 +11,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
   const loc = useLocation()
   if (loading) return <div className="center muted">Loading…</div>
-  if (!user) return <Navigate to="/login" state={{ from: loc.pathname }} replace />
+  if (!user) return <Navigate to="/login" state={{ from: `${loc.pathname}${loc.search}` }} replace />
   return <>{children}</>
 }
 
@@ -70,6 +70,14 @@ export default function App() {
             <Route path="/login" element={<LoginRoute />} />
             <Route
               path="/"
+              element={
+                <RequireAuth>
+                  <ChatPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/c/:threadId"
               element={
                 <RequireAuth>
                   <ChatPage />

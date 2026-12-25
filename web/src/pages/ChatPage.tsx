@@ -1,32 +1,23 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { CartPanel } from '../components/CartPanel'
+import { ChatSidebar } from '../components/ChatSidebar'
+import { GroupCard } from '../components/GroupCard'
 import { Icon } from '../components/Icon'
 import { OrderTracker } from '../components/OrderTracker'
 import { PreviewCard } from '../components/PreviewCard'
-import { ToolTrace, type ToolEvent } from '../components/ToolTrace'
-import { api, streamChat, type Cart, type Order, type Preview } from '../lib/api'
+import { RetryButton } from '../components/RetryButton'
+import { ToolTrace } from '../components/ToolTrace'
+import { api, ApiError, chatPath, streamChat, type Cart, type ChatDetail, type ChatThread } from '../lib/api'
 import { useAuth } from '../lib/auth'
+import { applyEvent, replayMessage, type Msg } from '../lib/chatReducer'
 import { speak, speechSupported, useSpeechInput } from '../lib/voice'
-
-interface Msg {
-  id: number
-  role: 'user' | 'assistant'
-  text: string
-  tools: ToolEvent[]
-  preview?: Preview
-  order?: Order
-  error?: string
-  meta?: { tool_calls: number; latency_ms: number; cost_usd: number }
-  streaming?: boolean
-}
 
 interface Usual {
   has_history: boolean
   summary: string
   usual_restaurant_name: string | null
 }
-
-let nextId = 1
 
 function suggestions() {
   const h = new Date().getHours()
@@ -48,20 +39,77 @@ function suggestions() {
 }
 
 export function ChatPage() {
+  const { threadId } = useParams()
+  const [params] = useSearchParams()
+  const groupCode = params.get('group') ?? ''
+  const invite = /^(?:[a-f0-9]{8}|[a-f0-9]{16})$/i.test(groupCode) ? groupCode.toUpperCase() : ''
+  const nav = useNavigate()
+  const [draft, setDraft] = useState(0)
+  const [voiceOut, setVoiceOut] = useState(false)
+  const [threads, setThreads] = useState<ChatThread[]>([])
+  const [listError, setListError] = useState('')
+  const [revision, setRevision] = useState(0)
+  const refresh = useCallback(() => setRevision((n) => n + 1), [])
+  useEffect(() => {
+    const controller = new AbortController()
+    api<ChatThread[]>('/api/chats', { signal: controller.signal }).then((result) => {
+      if (controller.signal.aborted) return
+      setThreads(result)
+      setListError('')
+    }).catch((e: Error) => {
+      if (!controller.signal.aborted) setListError(e.message)
+    })
+    return () => controller.abort()
+  }, [revision])
+  const newChat = () => {
+    setDraft((n) => n + 1)
+    nav('/')
+  }
+  const onSaved = useCallback((id: string) => {
+    refresh()
+    if (!threadId) nav(`/c/${encodeURIComponent(id)}`, { replace: true })
+  }, [threadId, refresh, nav])
+
+  return (
+    <ChatSession
+      key={threadId ?? `draft-${draft}-${invite}`}
+      threadId={threadId}
+      invite={invite}
+      onSaved={onSaved}
+      onNew={newChat}
+      voiceOut={voiceOut}
+      toggleVoice={() => setVoiceOut(!voiceOut)}
+      sidebar={<ChatSidebar threads={threads} current={threadId} error={listError} onChange={refresh} onNew={newChat} />}
+    />
+  )
+}
+
+function ChatSession({ threadId, invite, onSaved, onNew, voiceOut, toggleVoice, sidebar }: {
+  threadId?: string
+  invite: string
+  onSaved: (id: string) => void
+  onNew: () => void
+  voiceOut: boolean
+  toggleVoice: () => void
+  sidebar: React.ReactNode
+}) {
   const { user } = useAuth()
   const [messages, setMessages] = useState<Msg[]>([])
-  const [input, setInput] = useState('')
+  const [input, setInput] = useState(invite ? `Show me group order ${invite}` : '')
   const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(Boolean(threadId))
+  const [historyError, setHistoryError] = useState('')
   const [cart, setCart] = useState<Cart | null>(null)
   const [cartOpen, setCartOpen] = useState(false)
   const [cartError, setCartError] = useState('')
   const [usualError, setUsualError] = useState('')
-  const [awaiting, setAwaiting] = useState(false)
+  const [confirmation, setConfirmation] = useState<string | null>(null)
   const [awaitingAmount, setAwaitingAmount] = useState(false)
-  const [voiceOut, setVoiceOut] = useState(false)
+  const [awaitingCancel, setAwaitingCancel] = useState(false)
   const [usual, setUsual] = useState<Usual | null>(null)
-  const threadKey = `twiggy.thread.${user?.id}`
-  const threadRef = useRef<string | null>(sessionStorage.getItem(threadKey))
+  const threadRef = useRef<string | null>(threadId ?? null)
+  const stream = useRef<AbortController | null>(null)
+  const nextId = useRef(1)
   const feed = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const field = useRef<HTMLInputElement>(null)
@@ -80,85 +128,113 @@ export function ChatPage() {
       .then(setUsual)
       .catch(() => setUsualError('Could not load past orders.'))
   }, [loadCart])
+  useEffect(() => () => stream.current?.abort(), [])
+  useEffect(() => {
+    if (!threadId) return
+    const controller = new AbortController()
+    api<ChatDetail>(chatPath(threadId), { signal: controller.signal }).then((detail) => {
+      if (controller.signal.aborted) return
+      setMessages(detail.messages.map(replayMessage))
+      nextId.current = (detail.messages.at(-1)?.seq ?? 0) + 1
+      setConfirmation(detail.confirmation_id)
+      setAwaitingAmount(detail.awaiting_amount)
+      setAwaitingCancel(detail.awaiting_cancel)
+      setLoading(false)
+    }).catch((e: Error) => {
+      if (controller.signal.aborted) return
+      setHistoryError(e.message)
+      setLoading(false)
+    })
+    return () => controller.abort()
+  }, [threadId])
   useEffect(() => {
     const el = feed.current
     if (follow.current && el && messages.length) el.scrollTop = el.scrollHeight
   }, [messages, cartOpen])
 
-  const patch = (id: number, fn: (m: Msg) => Msg) => setMessages((ms) => ms.map((m) => (m.id === id ? fn(m) : m)))
+  const latestPreview = [...messages].reverse().find((m) => m.preview)?.preview
+  const latestGroup = [...messages].reverse().find((m) => m.group)?.group
+  const awaiting = confirmation !== null
+  const disabled = busy || loading || Boolean(historyError)
+  const patch = useCallback(
+    (id: number, fn: (m: Msg) => Msg) => setMessages((ms) => ms.map((m) => (m.id === id ? fn(m) : m))),
+    [],
+  )
 
   const send = useCallback(
-    async (text: string) => {
+    async (text: string, retryId?: number) => {
       text = text.trim()
-      if (!text || busy) return
+      if (!text || disabled || stream.current) return
+      const resuming = retryId !== undefined
+      const controller = new AbortController()
+      stream.current = controller
       follow.current = true
       setCartOpen(false)
-      setAwaiting(false)
+      setConfirmation(null)
       setAwaitingAmount(false)
+      setAwaitingCancel(false)
       setBusy(true)
-      setInput('')
-      const aid = nextId + 1
-      nextId += 2
-      setMessages((ms) => [
-        ...ms,
-        { id: aid - 1, role: 'user', text, tools: [] },
-        { id: aid, role: 'assistant', text: '', tools: [], streaming: true },
-      ])
+      if (!resuming) setInput('')
+      const aid = retryId ?? nextId.current + 1
+      if (resuming) {
+        // the failed turn continues in place; the tool calls it already made stay in the trace
+        patch(aid, (m) => ({ ...m, text: '', error: undefined, retry: undefined, notice: undefined, streaming: true }))
+      } else {
+        nextId.current += 2
+        setMessages((ms) => [
+          ...ms,
+          { id: aid - 1, role: 'user', text, tools: [] },
+          { id: aid, role: 'assistant', text: '', tools: [], streaming: true },
+        ])
+      }
       let finalText = ''
+      let terminal = false
+      let previewId = latestPreview?.confirmation_id ?? null
       try {
-        for await (const { event, data } of streamChat(text, threadRef.current)) {
+        for await (const { event, data } of streamChat(text, threadRef.current, controller.signal, resuming)) {
+          if (controller.signal.aborted) break
           switch (event) {
             case 'thread':
               threadRef.current = data.thread_id
-              sessionStorage.setItem(threadKey, data.thread_id)
-              break
-            case 'token':
-              patch(aid, (m) => ({ ...m, text: m.text + data.text }))
-              break
-            case 'tool_call':
-              patch(aid, (m) => ({ ...m, tools: [...m.tools, { id: data.id, name: data.name, args: data.args }] }))
-              break
-            case 'tool_result':
-              patch(aid, (m) => ({
-                ...m,
-                tools: m.tools.map((t) => (t.id === data.id ? { ...t, ok: data.ok, summary: data.summary } : t)),
-              }))
               break
             case 'cart':
               setCart(data)
               break
             case 'preview':
-              patch(aid, (m) => ({ ...m, preview: data }))
-              break
-            case 'order':
-              patch(aid, (m) => ({ ...m, order: data }))
+              previewId = data.confirmation_id
               break
             case 'error':
-              patch(aid, (m) => ({ ...m, error: data.message }))
+              terminal = true
               break
             case 'done':
+              terminal = true
               finalText = data.text
-              setAwaiting(Boolean(data.awaiting_confirmation))
+              setConfirmation(data.awaiting_confirmation ? previewId : null)
               setAwaitingAmount(Boolean(data.awaiting_amount))
-              patch(aid, (m) => ({
-                ...m,
-                text: data.text || m.text,
-                streaming: false,
-                meta: { tool_calls: data.tool_calls, latency_ms: data.latency_ms, cost_usd: data.cost_usd },
-              }))
+              setAwaitingCancel(Boolean(data.awaiting_cancel))
               break
           }
+          patch(aid, (m) => applyEvent(m, { event, data }))
+        }
+        if (!terminal && !controller.signal.aborted) {
+          throw new Error('This reply was interrupted. Check the cart before trying again.')
         }
       } catch (e) {
-        patch(aid, (m) => ({ ...m, error: (e as Error).message }))
+        if (!controller.signal.aborted) {
+          patch(aid, (m) => ({ ...m, error: e instanceof ApiError ? e.message : String(e).replace(/^Error: /, '') }))
+        }
       } finally {
-        patch(aid, (m) => ({ ...m, streaming: false }))
-        setBusy(false)
-        void loadCart()
-        if (voiceOut && finalText) speak(finalText)
+        stream.current = null
+        if (!controller.signal.aborted) {
+          patch(aid, (m) => ({ ...m, streaming: false }))
+          setBusy(false)
+          void loadCart()
+          if (voiceOut && finalText) speak(finalText)
+          if (terminal && threadRef.current) onSaved(threadRef.current)
+        }
       }
     },
-    [busy, loadCart, threadKey, voiceOut],
+    [disabled, latestPreview, loadCart, onSaved, patch, voiceOut],
   )
 
   const speech = useSpeechInput(useCallback((t: string) => void send(t), [send]))
@@ -167,35 +243,26 @@ export function ChatPage() {
     e.preventDefault()
     void send(input)
   }
-  const newChat = () => {
-    sessionStorage.removeItem(threadKey)
-    threadRef.current = null
-    setMessages([])
-    setInput('')
-    setAwaiting(false)
-    setAwaitingAmount(false)
-    setCartOpen(false)
-    field.current?.focus()
-  }
   const clearCart = async () => {
     if (!window.confirm('Remove all items from your cart?')) return
     try {
       await api('/api/cart', { method: 'DELETE' })
-      setAwaiting(false)
-      setAwaitingAmount(false)
+      if (!latestPreview?.group_code) {
+        setConfirmation(null)
+        setAwaitingAmount(false)
+      }
       await loadCart()
     } catch (err) {
       setCartError((err as Error).message)
     }
   }
-  const lastPreviewId = [...messages].reverse().find((m) => m.preview)?.id
-
   return (
     <div className={`chat-layout ${cartOpen ? 'show-cart' : ''}`}>
+      {sidebar}
       <button
         className="mobile-cart ghost"
         aria-expanded={cartOpen}
-        aria-controls="cart"
+        aria-controls="chat-side"
         onClick={() => setCartOpen(!cartOpen)}
       >
         <Icon name={cartOpen ? 'chat' : 'bag'} />
@@ -210,7 +277,9 @@ export function ChatPage() {
             follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 70
           }}
         >
-          {messages.length === 0 && (
+          {loading && <p className="muted" role="status">Loading conversation…</p>}
+          {historyError && <p className="error" role="alert">{historyError}</p>}
+          {messages.length === 0 && !loading && !historyError && (
             <div className="empty">
               <div className="hero checkered">
                 <div>
@@ -251,7 +320,7 @@ export function ChatPage() {
             </div>
           )}
           {messages.length > 0 && <h1 className="sr-only">Chat with Genie</h1>}
-          {messages.map((m) => (
+          {messages.map((m, i) => (
             <div key={m.id} className={`msg ${m.role}`}>
               {m.role === 'assistant' && (
                 <strong className="speaker">
@@ -264,21 +333,37 @@ export function ChatPage() {
                   {m.text || <span className="typing">Genie is thinking…</span>}
                 </div>
               )}
+              {m.notice && (
+                <p className="tiny muted" role="status">
+                  {m.notice}
+                </p>
+              )}
               {m.preview && (
                 <PreviewCard
                   key={m.preview.confirmation_id}
                   preview={m.preview}
-                  active={awaiting && !busy && m.id === lastPreviewId}
+                  active={!disabled && confirmation === m.preview.confirmation_id}
+                  historical={confirmation !== m.preview.confirmation_id && !busy}
                   awaitingAmount={awaitingAmount}
                   onConfirm={() => void send(awaitingAmount ? `confirm ₹${m.preview!.total}` : 'yes')}
                   onReject={() => void send('not yet, I want to change something')}
-                  onRefresh={() => void send('Show me a fresh preview of my cart')}
+                  onRefresh={() => void send(m.preview?.group_code
+                    ? `Show a fresh preview for group order ${m.preview.group_code}`
+                    : 'Show me a fresh preview of my cart')}
                 />
               )}
+              {m.group && <GroupCard key={m.group.share_code} initial={m.group} />}
               {m.order && <OrderTracker initial={m.order} />}
               {m.error && (
-                <div className="error small" role="alert">
-                  {m.error}
+                <div className="error small row gap wrap" role="alert">
+                  <span>{m.error}</span>
+                  {m.retry && i === messages.length - 1 && (
+                    <RetryButton
+                      after={m.retry.after}
+                      disabled={disabled}
+                      onRetry={() => void send(messages[i - 1]?.text ?? '', m.id)}
+                    />
+                  )}
                 </div>
               )}
               {m.meta && (
@@ -293,11 +378,21 @@ export function ChatPage() {
             </div>
           ))}
         </div>
+        {awaitingCancel && !busy && (
+          <div className="row gap wrap quick" role="group" aria-label="Cancel this order?">
+            <button type="button" className="ghost small" onClick={() => void send('yes, cancel it')}>
+              Yes, cancel it
+            </button>
+            <button type="button" className="ghost small" onClick={() => void send('no, keep my order')}>
+              No, keep it
+            </button>
+          </div>
+        )}
         <form className="composer" onSubmit={submit}>
           <button
             type="button"
             className="icon"
-            onClick={newChat}
+            onClick={onNew}
             title="New conversation"
             aria-label="New conversation"
             disabled={busy || speech.listening}
@@ -312,13 +407,16 @@ export function ChatPage() {
             value={speech.listening ? speech.interim || 'Listening…' : input}
             onChange={(e) => setInput(e.target.value)}
             placeholder={
-              awaitingAmount
-                ? 'Confirm the exact amount or tell me what to change…'
-                : awaiting
-                  ? 'Say “yes” or tell me what to change…'
-                  : 'Ask Genie for a dish, a budget or a craving…'
+              awaitingCancel
+                ? 'Say “yes” to cancel the order or “no” to keep it…'
+                : awaitingAmount
+                  ? 'Confirm the exact amount or tell me what to change…'
+                  : awaiting
+                    ? 'Say “yes” or tell me what to change…'
+                    : 'Ask Genie for a dish, a budget or a craving…'
             }
             readOnly={speech.listening}
+            disabled={loading || Boolean(historyError)}
           />
           {speechSupported() && (
             <button
@@ -328,7 +426,7 @@ export function ChatPage() {
               aria-pressed={speech.listening}
               onClick={speech.listening ? speech.stop : speech.start}
               title="Speak (English / Hinglish)"
-              disabled={busy}
+              disabled={disabled}
             >
               <Icon name="mic" />
             </button>
@@ -338,14 +436,14 @@ export function ChatPage() {
             className="icon"
             aria-label="Read replies aloud"
             aria-pressed={voiceOut}
-            onClick={() => setVoiceOut(!voiceOut)}
+            onClick={toggleVoice}
             title="Read replies aloud"
           >
             <Icon name={voiceOut ? 'sound' : 'mute'} />
           </button>
           <button
             className="send"
-            disabled={busy || speech.listening || !input.trim()}
+            disabled={disabled || speech.listening || !input.trim()}
             aria-label="Send message"
             title="Send message"
           >
@@ -354,7 +452,10 @@ export function ChatPage() {
         </form>
         <p className="hint tiny muted">Review your order before confirming. Genie will ask first.</p>
       </section>
-      <CartPanel cart={cart} busy={busy} error={cartError} onRetry={loadCart} onClear={clearCart} />
+      <div className="chat-side" id="chat-side">
+        {latestGroup && <GroupCard key={`${latestGroup.share_code}:${latestGroup.status}`} initial={latestGroup} live />}
+        <CartPanel cart={cart} busy={busy} error={cartError} onRetry={loadCart} onClear={clearCart} />
+      </div>
     </div>
   )
 }

@@ -4,6 +4,7 @@ import { DIET_LABELS, rupees, type Preview } from '../lib/api'
 export function PreviewCard({
   preview,
   active,
+  historical = false,
   awaitingAmount = false,
   onConfirm,
   onReject,
@@ -11,6 +12,7 @@ export function PreviewCard({
 }: {
   preview: Preview
   active: boolean
+  historical?: boolean
   awaitingAmount?: boolean
   onConfirm: () => void
   onReject: () => void
@@ -25,7 +27,7 @@ export function PreviewCard({
   }, [deadline])
   return (
     <div className={`preview ${preview.requires_explicit_ack ? 'high' : ''}`}>
-      <span className="eyebrow">Order preview</span>
+      <span className="eyebrow">{preview.group_code ? 'Group order preview' : 'Order preview'}</span>
       <strong>{preview.restaurant_name}</strong>
       <ul className="lines">
         {preview.items.map((i, index) => (
@@ -58,6 +60,7 @@ export function PreviewCard({
       {preview.requires_explicit_ack && (
         <div className="warn small">⚠ Needs explicit re-confirmation: {preview.ack_reasons.join('; ')}</div>
       )}
+      {historical && <div className="muted small">{expired ? 'Preview expired.' : 'Preview is no longer active.'}</div>}
       {active && expired && (
         <div role="status" className="small warn">
           Preview expired.{' '}

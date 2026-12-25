@@ -1,17 +1,27 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from app.agent.policy import confirmation_amount, confirms_cancellation, is_affirmative, message_limits
+from app.agent.policy import (
+    confirmation_amount,
+    confirms_cancellation,
+    is_affirmative,
+    is_vague_request,
+    message_limits,
+    ungrounded_amounts,
+)
 from app.core.errors import DomainError
 from app.services import geo
 from app.services.guardrails import (
     allergen_violations,
     diet_violation,
+    dish_block_reasons,
     normalize_allergens,
     sanitize_untrusted_text,
     stricter_diet,
+    untracked_notice,
 )
 
 DATA = Path(__file__).resolve().parents[2] / "data"
@@ -64,7 +74,55 @@ def test_allergen_normalisation_and_egg_dishes():
     # an egg dish is blocked for an egg allergy even if its allergen list were incomplete
     assert allergen_violations([], "egg", ["egg"]) == ["egg"]
     with pytest.raises(DomainError):
-        normalize_allergens(["kryptonite"])
+        normalize_allergens(["kryptonite"], strict=True)
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        (["None"], []),
+        ([""], []),
+        (["n/a", "No allergies", "nothing"], []),
+        (None, []),
+        ("peanut, dairy", ["dairy", "peanut"]),
+        ("tree nuts and peanuts", ["peanut", "tree_nut"]),
+        (["gluten-free", "Lactose intolerant", "allergic to soya"], ["dairy", "gluten", "soy"]),
+        (["Seafood"], ["fish", "shellfish"]),
+        (["Coconut", "Pine Nut"], ["coconut", "pine nut"]),
+    ],
+)
+def test_allergen_input_is_tolerant_instead_of_rejected(raw, expected):
+    assert normalize_allergens(raw) == expected
+
+
+def test_a_flood_of_custom_allergens_is_rejected():
+    with pytest.raises(DomainError):
+        normalize_allergens([f"spice{i}" for i in range(21)])
+
+
+def _dish(name, veg_type="nonveg", allergens=()):
+    return SimpleNamespace(name=name, veg_type=veg_type, jain_friendly=False, allergens=list(allergens))
+
+
+@pytest.mark.parametrize(
+    "name,avoid,blocked",
+    [
+        ("Fish Fry (Large)", ["fish"], True),
+        ("Fishermans Platter", ["fish"], False),
+        ("Mushrooms on Toast", ["mushroom"], True),
+        ("Mushroom Masala", ["mushrooms"], True),
+        ("Pine Nuts Pulao", ["pine nut"], True),
+        ("Paneer Tikka", ["mushroom", "fish"], False),
+    ],
+)
+def test_allergens_without_a_data_tag_are_matched_against_dish_names(name, avoid, blocked):
+    reasons = dish_block_reasons(_dish(name), "nonveg", normalize_allergens(avoid))
+    assert bool(reasons) is blocked
+
+
+def test_untracked_allergens_are_disclosed_but_tracked_ones_are_not():
+    assert untracked_notice(["peanut", "dairy"]) is None
+    assert "sesame" in untracked_notice(["peanut", "sesame"])
 
 
 def test_every_injected_description_in_dataset_is_redacted():
@@ -118,6 +176,37 @@ def test_checkout_consent_is_specific_to_action_and_amount():
     assert not confirms_cancellation("don't cancel ORD-1234ABCD", "ORD-1234ABCD")
     assert not confirms_cancellation("cancel ORD-1234ABCD", "ORD-00000000")
     assert not confirms_cancellation("yes", "ORD-1234ABCD")
+
+
+@pytest.mark.parametrize(
+    "msg,expected",
+    [
+        ("I'm hungry", True),
+        ("surprise me", True),
+        ("what's good?", True),
+        ("kuch khilao", True),
+        ("feed me", True),
+        ("suggest something", True),
+        ("kya khaun", True),
+        ("something spicy", False),
+        ("kuch spicy khilao", False),
+        ("order biryani", False),
+        ("food under 300", False),
+        ("find a meal", False),
+        ("show me the menu", False),
+        ("suggest a dessert", False),
+        ("I'm hungry for pizza", False),
+    ],
+)
+def test_only_requests_with_no_preference_at_all_are_vague(msg, expected):
+    assert is_vague_request(msg) is expected
+
+
+def test_prices_not_traceable_to_the_conversation_are_ungrounded():
+    sources = ["something light under ₹300", "Your default budget is Rs. 500"]
+    assert ungrounded_amounts("Try the Paradise Biryani at ₹450", sources) == [450]
+    assert ungrounded_amounts("I'll keep it under ₹300 or Rs 500", sources) == []
+    assert ungrounded_amounts("A quick dosa for ₹15 only", sources) == []  # below the checked floor
 
 
 def test_eta_is_prep_plus_travel():

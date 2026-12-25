@@ -44,6 +44,7 @@ export interface Cart {
   warnings: string[]
 }
 export interface Preview {
+  group_code?: string
   confirmation_id: string
   expires_at: string
   expires_in_seconds: number
@@ -103,12 +104,14 @@ export interface Restaurant {
 export interface Group {
   group_id: string
   share_code: string
-  host_user_id: string
+  share_url: string
+  is_host: boolean
   restaurant_id: string
   restaurant_name: string
   status: string
   order_id: string | null
-  items: (CartLine & { item_id: number; user_id: string })[]
+  order_status: string | null
+  items: (CartLine & { item_id: number; is_mine: boolean })[]
   total: number
 }
 
@@ -119,11 +122,18 @@ export const setToken = (t: string | null) => (t ? localStorage.setItem(TOKEN_KE
 export class ApiError extends Error {
   code: string
   status: number
-  constructor(status: number, code: string, message: string) {
+  retryAfter: number
+  constructor(status: number, code: string, message: string, retryAfter = 0) {
     super(message)
     this.status = status
     this.code = code
+    this.retryAfter = retryAfter
   }
+}
+
+const retryAfterOf = (res: Response) => {
+  const seconds = Number(res.headers.get('Retry-After'))
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 0
 }
 
 export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
@@ -140,7 +150,12 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
   if (!res.ok) {
     const err = body?.error ?? {}
     if (res.status === 401) setToken(null)
-    throw new ApiError(res.status, err.code ?? `HTTP_${res.status}`, err.message ?? body?.detail ?? res.statusText)
+    throw new ApiError(
+      res.status,
+      err.code ?? `HTTP_${res.status}`,
+      err.message ?? body?.detail ?? res.statusText,
+      retryAfterOf(res),
+    )
   }
   return body as T
 }
@@ -151,6 +166,40 @@ export interface ChatEvent {
   data: any
 }
 
+export interface ChatThread {
+  thread_id: string
+  title: string
+  snippet: string
+  updated_at: string
+  message_count: number
+}
+
+export interface TurnMeta {
+  tool_calls: number
+  latency_ms: number
+  cost_usd: number
+}
+
+export interface StoredMessage {
+  seq: number
+  role: 'user' | 'assistant'
+  text: string
+  events: ChatEvent[]
+  meta: Partial<TurnMeta> & {
+    interrupted?: boolean
+    error?: { message: string; retryable: boolean; retry_after: number | null }
+  }
+}
+
+export interface ChatDetail extends ChatThread {
+  messages: StoredMessage[]
+  confirmation_id: string | null
+  awaiting_amount: boolean
+  awaiting_cancel: boolean
+}
+
+export const chatPath = (threadId: string) => `/api/chats/${encodeURIComponent(threadId)}`
+
 /** Use fetch for both SSE endpoints so bearer credentials stay out of URLs. */
 async function* streamEvents(path: string, init: RequestInit): AsyncGenerator<ChatEvent> {
   const headers = new Headers(init.headers)
@@ -159,7 +208,12 @@ async function* streamEvents(path: string, init: RequestInit): AsyncGenerator<Ch
   const res = await fetch(`${API_URL}${path}`, { ...init, headers })
   if (!res.ok || !res.body) {
     const body = await res.json().catch(() => ({}))
-    throw new ApiError(res.status, body?.error?.code ?? 'STREAM_FAILED', body?.error?.message ?? body?.detail ?? res.statusText)
+    throw new ApiError(
+      res.status,
+      body?.error?.code ?? 'STREAM_FAILED',
+      body?.error?.message ?? body?.detail ?? res.statusText,
+      retryAfterOf(res),
+    )
   }
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ''
@@ -182,11 +236,12 @@ async function* streamEvents(path: string, init: RequestInit): AsyncGenerator<Ch
   }
 }
 
-export function streamChat(message: string, threadId: string | null, signal?: AbortSignal) {
+/** `retry` asks the server to resume a turn that failed part-way instead of starting a new one. */
+export function streamChat(message: string, threadId: string | null, signal?: AbortSignal, retry = false) {
   return streamEvents('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, thread_id: threadId }),
+    body: JSON.stringify({ message, thread_id: threadId, ...(retry && { retry }) }),
     signal,
   })
 }

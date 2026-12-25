@@ -10,5 +10,4 @@ wheels/
 .venv
 
 # Per-turn eval transcripts are local; publish aggregate measurements in the README.
-evals/results.json
-evals/results.md
+evals/results/

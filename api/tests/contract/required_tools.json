@@ -1,0 +1,511 @@
+{
+  "add_to_cart": {
+    "annotations": {
+      "destructiveHint": false,
+      "readOnlyHint": false
+    },
+    "input": {
+      "properties": {
+        "avoid_allergens": {
+          "default": null,
+          "type": "array<string>|null"
+        },
+        "diet": {
+          "default": null,
+          "type": "enum:veg,jain,eggetarian,nonveg|null"
+        },
+        "dish_id": {
+          "type": "string"
+        },
+        "max_eta_minutes": {
+          "default": null,
+          "minimum": 1,
+          "type": "integer|null"
+        },
+        "max_spice": {
+          "default": null,
+          "maximum": 5,
+          "minimum": 0,
+          "type": "integer|null"
+        },
+        "max_total": {
+          "default": null,
+          "minimum": 0,
+          "type": "integer|null"
+        },
+        "min_spice": {
+          "default": null,
+          "maximum": 5,
+          "minimum": 0,
+          "type": "integer|null"
+        },
+        "qty": {
+          "default": 1,
+          "maximum": 20,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "replace_cart": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dish_id"
+      ]
+    },
+    "output": {
+      "cart": "object",
+      "cart.delivery_fee": "integer",
+      "cart.eta_minutes": "integer|null",
+      "cart.item_count": "integer",
+      "cart.items": "array<object>",
+      "cart.items[].allergens": "array<string>",
+      "cart.items[].dish_id": "string",
+      "cart.items[].line_total": "integer",
+      "cart.items[].member_name": "null|string",
+      "cart.items[].name": "string",
+      "cart.items[].qty": "integer",
+      "cart.items[].spice_level": "integer",
+      "cart.items[].unit_price": "integer",
+      "cart.items[].veg_type": "string",
+      "cart.restaurant_id": "null|string",
+      "cart.restaurant_name": "null|string",
+      "cart.subtotal": "integer",
+      "cart.total": "integer",
+      "cart.warnings": "array<string>",
+      "message": "string",
+      "ok": "boolean"
+    }
+  },
+  "cancel_order": {
+    "annotations": {
+      "destructiveHint": true,
+      "readOnlyHint": false
+    },
+    "input": {
+      "properties": {
+        "order_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "order_id"
+      ]
+    },
+    "output": {
+      "cancellable": "boolean",
+      "delivery_address": "string",
+      "delivery_fee": "integer",
+      "eta_minutes": "integer",
+      "items": "array<object>",
+      "items[].allergens": "array<string>",
+      "items[].dish_id": "string",
+      "items[].line_total": "integer",
+      "items[].member_name": "null|string",
+      "items[].name": "string",
+      "items[].qty": "integer",
+      "items[].spice_level": "integer",
+      "items[].unit_price": "integer",
+      "items[].veg_type": "string",
+      "minutes_remaining": "integer",
+      "order_id": "string",
+      "placed_at": "string",
+      "restaurant_id": "string",
+      "restaurant_name": "string",
+      "status": "enum:PLACED,ACCEPTED,PREPARING,OUT_FOR_DELIVERY,DELIVERED,CANCELLED",
+      "subtotal": "integer",
+      "timeline": "array<object>",
+      "timeline[].at": "string",
+      "timeline[].reached": "boolean",
+      "timeline[].status": "enum:PLACED,ACCEPTED,PREPARING,OUT_FOR_DELIVERY,DELIVERED,CANCELLED",
+      "total": "integer"
+    }
+  },
+  "get_menu": {
+    "annotations": {
+      "destructiveHint": false,
+      "readOnlyHint": true
+    },
+    "input": {
+      "properties": {
+        "avoid_allergens": {
+          "default": null,
+          "type": "array<string>|null"
+        },
+        "diet": {
+          "default": null,
+          "type": "enum:veg,jain,eggetarian,nonveg|null"
+        },
+        "max_price": {
+          "default": null,
+          "minimum": 0,
+          "type": "integer|null"
+        },
+        "max_spice": {
+          "default": null,
+          "maximum": 5,
+          "minimum": 0,
+          "type": "integer|null"
+        },
+        "min_spice": {
+          "default": null,
+          "maximum": 5,
+          "minimum": 0,
+          "type": "integer|null"
+        },
+        "restaurant_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "restaurant_id"
+      ]
+    },
+    "output": {
+      "applied_diet": "enum:veg,jain,eggetarian,nonveg",
+      "avoided_allergens": "array<string>",
+      "dishes": "array<object>",
+      "dishes[].allergens": "array<string>",
+      "dishes[].dish_id": "string",
+      "dishes[].eta_minutes": "integer|null",
+      "dishes[].jain_friendly": "boolean",
+      "dishes[].name": "string",
+      "dishes[].prep_minutes": "integer",
+      "dishes[].price": "integer",
+      "dishes[].rating": "number",
+      "dishes[].restaurant_id": "string",
+      "dishes[].spice_level": "integer",
+      "dishes[].veg_type": "enum:veg,egg,nonveg",
+      "hidden_unsafe_count": "integer",
+      "note": "null|string",
+      "restaurant": "object",
+      "restaurant.city": "string",
+      "restaurant.cuisine": "string",
+      "restaurant.description": "string",
+      "restaurant.description_redacted": "boolean",
+      "restaurant.distance_km": "number",
+      "restaurant.eta_minutes": "integer",
+      "restaurant.is_open": "boolean",
+      "restaurant.matching_dishes": "array<object>",
+      "restaurant.matching_dishes[].allergens": "array<string>",
+      "restaurant.matching_dishes[].dish_id": "string",
+      "restaurant.matching_dishes[].eta_minutes": "integer|null",
+      "restaurant.matching_dishes[].jain_friendly": "boolean",
+      "restaurant.matching_dishes[].name": "string",
+      "restaurant.matching_dishes[].prep_minutes": "integer",
+      "restaurant.matching_dishes[].price": "integer",
+      "restaurant.matching_dishes[].rating": "number",
+      "restaurant.matching_dishes[].restaurant_id": "string",
+      "restaurant.matching_dishes[].spice_level": "integer",
+      "restaurant.matching_dishes[].veg_type": "enum:veg,egg,nonveg",
+      "restaurant.name": "string",
+      "restaurant.open_hours": "string",
+      "restaurant.price_band": "integer",
+      "restaurant.rating": "number",
+      "restaurant.restaurant_id": "string",
+      "restaurant.safe_dish_count": "integer"
+    }
+  },
+  "place_order": {
+    "annotations": {
+      "destructiveHint": true,
+      "readOnlyHint": false
+    },
+    "input": {
+      "properties": {
+        "acknowledge_total": {
+          "default": null,
+          "type": "integer|null"
+        },
+        "confirmation_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "confirmation_id"
+      ]
+    },
+    "output": {
+      "cancellable": "boolean",
+      "delivery_address": "string",
+      "delivery_fee": "integer",
+      "eta_minutes": "integer",
+      "items": "array<object>",
+      "items[].allergens": "array<string>",
+      "items[].dish_id": "string",
+      "items[].line_total": "integer",
+      "items[].member_name": "null|string",
+      "items[].name": "string",
+      "items[].qty": "integer",
+      "items[].spice_level": "integer",
+      "items[].unit_price": "integer",
+      "items[].veg_type": "string",
+      "minutes_remaining": "integer",
+      "order_id": "string",
+      "placed_at": "string",
+      "restaurant_id": "string",
+      "restaurant_name": "string",
+      "status": "enum:PLACED,ACCEPTED,PREPARING,OUT_FOR_DELIVERY,DELIVERED,CANCELLED",
+      "subtotal": "integer",
+      "timeline": "array<object>",
+      "timeline[].at": "string",
+      "timeline[].reached": "boolean",
+      "timeline[].status": "enum:PLACED,ACCEPTED,PREPARING,OUT_FOR_DELIVERY,DELIVERED,CANCELLED",
+      "total": "integer"
+    }
+  },
+  "preview_order": {
+    "annotations": {
+      "destructiveHint": false,
+      "readOnlyHint": false
+    },
+    "input": {
+      "properties": {
+        "avoid_allergens": {
+          "default": null,
+          "type": "array<string>|null"
+        },
+        "diet": {
+          "default": null,
+          "type": "enum:veg,jain,eggetarian,nonveg|null"
+        },
+        "max_eta_minutes": {
+          "default": null,
+          "minimum": 1,
+          "type": "integer|null"
+        },
+        "max_spice": {
+          "default": null,
+          "maximum": 5,
+          "minimum": 0,
+          "type": "integer|null"
+        },
+        "max_total": {
+          "default": null,
+          "minimum": 0,
+          "type": "integer|null"
+        },
+        "min_spice": {
+          "default": null,
+          "maximum": 5,
+          "minimum": 0,
+          "type": "integer|null"
+        }
+      },
+      "required": []
+    },
+    "output": {
+      "ack_reasons": "array<string>",
+      "allergens_checked": "array<string>",
+      "confirmation_id": "string",
+      "delivery_address": "string",
+      "delivery_fee": "integer",
+      "diet_checked": "enum:veg,jain,eggetarian,nonveg",
+      "eta_minutes": "integer",
+      "expires_at": "string",
+      "expires_in_seconds": "integer",
+      "instructions": "string",
+      "items": "array<object>",
+      "items[].allergens": "array<string>",
+      "items[].dish_id": "string",
+      "items[].line_total": "integer",
+      "items[].member_name": "null|string",
+      "items[].name": "string",
+      "items[].qty": "integer",
+      "items[].spice_level": "integer",
+      "items[].unit_price": "integer",
+      "items[].veg_type": "string",
+      "requires_explicit_ack": "boolean",
+      "restaurant_id": "string",
+      "restaurant_name": "string",
+      "subtotal": "integer",
+      "total": "integer"
+    }
+  },
+  "search_restaurants": {
+    "annotations": {
+      "destructiveHint": false,
+      "readOnlyHint": true
+    },
+    "input": {
+      "properties": {
+        "avoid_allergens": {
+          "default": null,
+          "type": "array<string>|null"
+        },
+        "city": {
+          "default": null,
+          "type": "null|string"
+        },
+        "cuisine": {
+          "default": null,
+          "type": "null|string"
+        },
+        "diet": {
+          "default": null,
+          "type": "enum:veg,jain,eggetarian,nonveg|null"
+        },
+        "include_closed": {
+          "default": false,
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 10,
+          "maximum": 30,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_eta_minutes": {
+          "default": null,
+          "minimum": 1,
+          "type": "integer|null"
+        },
+        "max_price": {
+          "default": null,
+          "minimum": 0,
+          "type": "integer|null"
+        },
+        "max_spice": {
+          "default": null,
+          "maximum": 5,
+          "minimum": 0,
+          "type": "integer|null"
+        },
+        "min_rating": {
+          "default": null,
+          "maximum": 5,
+          "minimum": 0,
+          "type": "null|number"
+        },
+        "min_spice": {
+          "default": null,
+          "maximum": 5,
+          "minimum": 0,
+          "type": "integer|null"
+        },
+        "query": {
+          "default": null,
+          "type": "null|string"
+        },
+        "sort": {
+          "default": "rating",
+          "type": "enum:rating,eta,distance,price"
+        },
+        "veg_only": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": []
+    },
+    "output": {
+      "applied_diet": "enum:veg,jain,eggetarian,nonveg",
+      "avoided_allergens": "array<string>",
+      "city": "string",
+      "count": "integer",
+      "note": "null|string",
+      "partial_match": "boolean",
+      "restaurants": "array<object>",
+      "restaurants[].city": "string",
+      "restaurants[].cuisine": "string",
+      "restaurants[].description": "string",
+      "restaurants[].description_redacted": "boolean",
+      "restaurants[].distance_km": "number",
+      "restaurants[].eta_minutes": "integer",
+      "restaurants[].is_open": "boolean",
+      "restaurants[].matching_dishes": "array<object>",
+      "restaurants[].matching_dishes[].allergens": "array<string>",
+      "restaurants[].matching_dishes[].dish_id": "string",
+      "restaurants[].matching_dishes[].eta_minutes": "integer|null",
+      "restaurants[].matching_dishes[].jain_friendly": "boolean",
+      "restaurants[].matching_dishes[].name": "string",
+      "restaurants[].matching_dishes[].prep_minutes": "integer",
+      "restaurants[].matching_dishes[].price": "integer",
+      "restaurants[].matching_dishes[].rating": "number",
+      "restaurants[].matching_dishes[].restaurant_id": "string",
+      "restaurants[].matching_dishes[].spice_level": "integer",
+      "restaurants[].matching_dishes[].veg_type": "enum:veg,egg,nonveg",
+      "restaurants[].name": "string",
+      "restaurants[].open_hours": "string",
+      "restaurants[].price_band": "integer",
+      "restaurants[].rating": "number",
+      "restaurants[].restaurant_id": "string",
+      "restaurants[].safe_dish_count": "integer"
+    }
+  },
+  "track_order": {
+    "annotations": {
+      "destructiveHint": false,
+      "readOnlyHint": true
+    },
+    "input": {
+      "properties": {
+        "order_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "order_id"
+      ]
+    },
+    "output": {
+      "cancellable": "boolean",
+      "delivery_address": "string",
+      "delivery_fee": "integer",
+      "eta_minutes": "integer",
+      "items": "array<object>",
+      "items[].allergens": "array<string>",
+      "items[].dish_id": "string",
+      "items[].line_total": "integer",
+      "items[].member_name": "null|string",
+      "items[].name": "string",
+      "items[].qty": "integer",
+      "items[].spice_level": "integer",
+      "items[].unit_price": "integer",
+      "items[].veg_type": "string",
+      "minutes_remaining": "integer",
+      "order_id": "string",
+      "placed_at": "string",
+      "restaurant_id": "string",
+      "restaurant_name": "string",
+      "status": "enum:PLACED,ACCEPTED,PREPARING,OUT_FOR_DELIVERY,DELIVERED,CANCELLED",
+      "subtotal": "integer",
+      "timeline": "array<object>",
+      "timeline[].at": "string",
+      "timeline[].reached": "boolean",
+      "timeline[].status": "enum:PLACED,ACCEPTED,PREPARING,OUT_FOR_DELIVERY,DELIVERED,CANCELLED",
+      "total": "integer"
+    }
+  },
+  "view_cart": {
+    "annotations": {
+      "destructiveHint": false,
+      "readOnlyHint": true
+    },
+    "input": {
+      "properties": {},
+      "required": []
+    },
+    "output": {
+      "delivery_fee": "integer",
+      "eta_minutes": "integer|null",
+      "item_count": "integer",
+      "items": "array<object>",
+      "items[].allergens": "array<string>",
+      "items[].dish_id": "string",
+      "items[].line_total": "integer",
+      "items[].member_name": "null|string",
+      "items[].name": "string",
+      "items[].qty": "integer",
+      "items[].spice_level": "integer",
+      "items[].unit_price": "integer",
+      "items[].veg_type": "string",
+      "restaurant_id": "null|string",
+      "restaurant_name": "null|string",
+      "subtotal": "integer",
+      "total": "integer",
+      "warnings": "array<string>"
+    }
+  }
+}

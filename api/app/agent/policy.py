@@ -1,6 +1,7 @@
 """Recognise explicit consent and carry order restrictions across model calls."""
 
 import re
+from collections.abc import Iterable
 from typing import TypedDict
 
 from app.core.errors import DomainError
@@ -51,16 +52,69 @@ def requested_quantity(text: str) -> int | None:
     return int(match[1]) if match[1].isdigit() else _QUANTITY_WORDS[match[1]]
 
 
+_VAGUE_CORE = frozenset(
+    "food foods something anything whatever hungry starving starved feed surprise recommend suggest "
+    "recommendation recommendations suggestion suggestions eat khana khaana kuch kuchh "
+    "bhookh bhook bhukh khilao khila khilado mangwao mangwa mangao कुछ खाना भूख खिलाओ".split()
+)
+_VAGUE_FILLER = frozenset(
+    "please pls plz yaar bhai bro na ji hi hello hey ok okay just now right can could you u i me my mujhe "
+    "mere liye ko do de dena dedo karo kar kardo to a an the some any bhi koi is are am i'm im i'd i'll want "
+    "wanna need like would will get order find bring give show lagi lag gayi hai ho hain nice good tasty "
+    "delicious yummy great special accha acha badhiya mast zabardast what what's whats should have available "
+    "here today tonight for".split()
+)
+_VAGUE_PHRASES = re.compile(
+    r"what(?:'s| is)? (?:good|nice|tasty|available|on the menu)(?: (?:today|tonight|here|now))?"
+    r"|what (?:do you|can you) (?:recommend|suggest|have)(?: (?:today|tonight|now))?"
+    r"|what (?:should|can) i (?:eat|order|have|get)(?: (?:today|tonight|now))?"
+    r"|kya (?:khaun|khau|khayen|khaye|order karun|mangwaun|milega|hai)(?: aaj)?"
+)
+_HINGLISH = frozenset(
+    (
+        "kuch kuchh khilao khila khilado khana khaana bhookh bhook bhukh mangwao mangwa mangao mujhe mere "
+        "chahiye yaar bhai karo kardo dena dedo accha acha haan haanji nahi nahin theek thik aaj abhi kya "
+        "hai lagi"
+    ).split()
+)
+VAGUE_QUESTION = "What sounds good right now: something spicy, a light meal or a dessert?"
+VAGUE_QUESTION_HINGLISH = "Abhi kya mood hai: kuch spicy, halka khana ya koi meetha?"
+_AMOUNT_IN_REPLY = re.compile(r"(?:₹|\brs\.?|\binr\b)\s?(\d[\d,]*)", re.IGNORECASE)
+MIN_CHECKED_AMOUNT = 20  # smaller figures are things like "₹0 delivery", not invented menu prices
+
+
+def _words(text: str) -> list[str]:
+    return [w for w in re.split(r"[\s,.!?;:()\"]+", _normalise(text)) if w]
+
+
+def is_hinglish(text: str) -> bool:
+    return any(w in _HINGLISH for w in _words(text))
+
+
+def vague_question(text: str) -> str:
+    return VAGUE_QUESTION_HINGLISH if is_hinglish(text) else VAGUE_QUESTION
+
+
+def is_vague_request(text: str) -> bool:
+    """True when the message names no dish, cuisine, restaurant, mood, limit or meal to search for."""
+    words = _words(text)
+    if not words:
+        return False
+    if _VAGUE_PHRASES.fullmatch(" ".join(words)):
+        return True
+    return any(w in _VAGUE_CORE for w in words) and all(w in _VAGUE_CORE or w in _VAGUE_FILLER for w in words)
+
+
 def opening_question(text: str) -> str | None:
     """Handle clear missing referents without guessing a dish or calling a tool."""
-    request = _normalise(text)
-    if re.fullmatch(
-        r"(?:please )?(?:(?:order|get|find|suggest|bring)(?: me)? )?"
-        r"(?:food|something|anything|some food)(?: (?:nice|good|tasty|delicious|to eat))?(?: please)?",
-        request,
-    ):
-        return "What sounds good right now: something spicy, a light meal or a dessert?"
-    return None
+    return vague_question(text) if is_vague_request(text) else None
+
+
+def ungrounded_amounts(reply: str, sources: Iterable[str]) -> list[int]:
+    """Rupee amounts quoted in a reply that appear in none of the texts the model was given."""
+    known = {int(n.replace(",", "")) for text in sources for n in re.findall(r"\d[\d,]*", text)}
+    quoted = {int(n.replace(",", "")) for n in _AMOUNT_IN_REPLY.findall(reply)}
+    return sorted(a for a in quoted if a >= MIN_CHECKED_AMOUNT and a not in known)
 
 
 def is_affirmative(text: str) -> bool:
@@ -78,6 +132,47 @@ def confirms_cancellation(text: str, order_id: str) -> bool:
     return bool(match and match[1] == order_id.lower())
 
 
+ORDER_ID = re.compile(r"ORD-[A-F0-9]{8}", re.IGNORECASE)
+_CANCEL_NOUN = r"cancel(?: it| the order| my order| that| this)?(?: kar ?do)?"
+_CANCEL_CONSENT = re.compile(
+    rf"(?:(?:{_YES})(?: please)?|please)(?: (?:go ahead|do it|confirm|{_CANCEL_NOUN}))?(?: please)?"
+    rf"|(?:please )?(?:go ahead|do it|confirm|{_CANCEL_NOUN})(?: please)?"
+)
+
+
+def confirms_pending_cancel(text: str) -> bool:
+    """A yes to 'Cancel order X?'. 'order it' and the like are deliberately not accepted here."""
+    return _CANCEL_CONSENT.fullmatch(_normalise(text).replace(", ", " ")) is not None
+
+
+_ASKS_TO_PLACE = re.compile(
+    r"\b(?:place|confirm|finali[sz]e|submit|send|complete)\b (?:the |this |your |that |my |an? )?(?:\w+ )?"
+    r"(?:order|checkout)\b"
+    r"|\b(?:place|order|confirm) it\b"
+    r"|\bgo ahead (?:and|with) (?:the |this |your |that )?(?:place|order|confirm|checkout|payment)"
+    r"|\bproceed (?:with|to) (?:the |this |your )?(?:order|checkout|payment)\b",
+    re.IGNORECASE,
+)
+_TELLS_TO_REPLY = re.compile(
+    r"\b(?:reply|say|type|respond|answer|send)\b[^.?!\n]{0,25}\b(?:yes|confirm)\b[^.?!\n]{0,40}"
+    r"\b(?:confirm|order|place|checkout)\b"
+    r"|\b(?:reply|say|type|respond|answer|send)\b[^.?!\n]{0,25}\bconfirm\b",
+    re.IGNORECASE,
+)
+
+
+def is_question(text: str) -> bool:
+    return "?" in text.strip()[-160:]
+
+
+def asks_to_place(reply: str) -> bool:
+    """True when a reply invites the user to say yes to placing the order (a statement does not)."""
+    if _TELLS_TO_REPLY.search(reply):
+        return True
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", reply)
+    return any(s.rstrip().endswith("?") and _ASKS_TO_PLACE.search(s) for s in sentences)
+
+
 class OrderLimits(TypedDict, total=False):
     diet: str
     avoid_allergens: list[str]
@@ -85,6 +180,12 @@ class OrderLimits(TypedDict, total=False):
     max_eta_minutes: int
     min_spice: int
     max_spice: int
+
+
+def _valid_cap(cap: object) -> int:
+    if type(cap) is not int or cap < 0:
+        raise DomainError("INVALID_BUDGET", "Provide a non-negative whole rupee limit.")
+    return cap
 
 
 def _tighten(limits: OrderLimits, diet: str | None, avoid: list[str] | None, cap: int | None) -> OrderLimits:
@@ -98,9 +199,7 @@ def _tighten(limits: OrderLimits, diet: str | None, avoid: list[str] | None, cap
     if avoid:
         updated["avoid_allergens"] = normalize_allergens([*limits.get("avoid_allergens", []), *avoid])
     if cap is not None:
-        if type(cap) is not int or cap < 0:
-            raise DomainError("INVALID_BUDGET", "Provide a non-negative whole rupee limit.")
-        updated["max_total"] = min(cap, limits.get("max_total", cap))
+        updated["max_total"] = min(_valid_cap(cap), limits.get("max_total", cap))
     return updated
 
 
@@ -136,20 +235,34 @@ def message_limits(limits: OrderLimits, text: str, cart_spice: dict[str, int]) -
 
 
 def apply_limits(limits: OrderLimits, name: str, args: dict) -> OrderLimits:
-    """Carry restrictions through tool calls, including retries and quantity edits."""
+    """Carry restrictions through tool calls, including retries and quantity edits.
+
+    Diet and allergen tightening from the model is kept (it can only make the order safer). A rupee cap
+    the model supplies applies to that call only: a number it read from a dish name or a quantity must not
+    become the user's lasting budget. Only a cap the user typed is sticky (see message_limits).
+    """
     search = name in {"search_dishes", "search_restaurants", "get_menu"}
-    if not search and name not in {"add_to_cart", "update_cart_item", "preview_order"}:
+    if not search and name not in {
+        "add_to_cart",
+        "update_cart_item",
+        "preview_order",
+        "add_to_group_order",
+        "preview_group_order",
+    }:
         return limits
-    updated = _tighten(limits, args.get("diet"), args.get("avoid_allergens"), args.get("max_total"))
+    updated = _tighten(limits, args.get("diet"), args.get("avoid_allergens"), None)
     if args.get("veg_only"):
         updated["diet"] = stricter_diet(updated.get("diet"), "veg")
-    for key, value in updated.items():
+    effective = updated.copy()
+    if (model_cap := args.get("max_total")) is not None:
+        effective["max_total"] = min(_valid_cap(model_cap), updated.get("max_total", model_cap))
+    for key, value in effective.items():
         if name == "update_cart_item" and key in {"min_spice", "max_spice", "max_eta_minutes"}:
             continue
-        if name == "get_menu" and key == "max_eta_minutes":
+        if name in {"get_menu", "add_to_group_order"} and key == "max_eta_minutes":
             continue
         args[key] = value
-    if search and "max_total" in updated:
+    if search and "max_total" in effective:
         cap = args.pop("max_total")
         price = args.get("max_price")
         if price is None or (type(price) is int and price > cap):

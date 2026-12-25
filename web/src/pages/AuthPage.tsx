@@ -14,7 +14,7 @@ export function AuthPage({ from }: { from: string }) {
   const [busy, setBusy] = useState(false)
   const { login, user, loading } = useAuth()
   if (loading) return <div className="center muted">Loading…</div>
-  if (user) return <Navigate to={mode === 'signup' ? '/profile' : from} state={{ from }} replace />
+  if (user) return <Navigate to={mode === 'signup' && from === '/' ? '/profile' : from} replace />
 
   const tryDemo = async () => {
     setBusy(true)
