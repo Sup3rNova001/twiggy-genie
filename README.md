@@ -20,7 +20,7 @@ Order food from any MCP-capable assistant (Claude, ChatGPT, Cursor, Gemini) or f
 | M1 · Auth and profiles | Signup, login and per-user carts, confirmations and orders. Tests cover isolation and profile changes. |
 | M2 · Commerce | Six cities, 120 restaurants, 3,000 dishes. Filters, distance-based ETA, closed-restaurant checks, cancellation and all five delivery stages. |
 | M3 · MCP | All eight required tools plus helpers, with typed inputs and outputs. Tested with the Python SDK and an authenticated MCP Inspector `view_cart` call. |
-| M4 · Genie | Multi-turn edits, clarification, preview and explicit consent. Model-dependent requests can still fail. |
+| M4 · Genie | Multi-turn edits, clarification, preview and explicit consent. Model-dependent requests can still fail; see the [measured results](#results). |
 | M5 · Guardrails | Service checks, redaction, strict checkout gate and amount re-confirmation. The later hosted sample run recorded no constraint violations. |
 | M6 · Evals | All 40 supplied cases run end to end with Gemini. Script, cost assumptions and failure analysis below. |
 | G1–G3 | Streaming replies, tool trace, past-order memory and authenticated SSE tracking. |
@@ -211,11 +211,29 @@ uv run python -m evals.edge --base-url http://localhost:8000 --suite server --sk
 
 The edge CLI also offers `sweep` for catalogue checks and `agent`/`probes` for conversational checks against a live model. Use `--help` to see the scenario selectors.
 
+#### Results
+
+**Prior hosted run, `gemini-3.5-flash-lite`** (before persistent chat and chat-based group orders). These measurements describe that deployment, not a fresh run of this revision.
+
+| Metric | Measured |
+|---|---:|
+| Task success, first pass (headline) | 32/40 (80%) |
+| All-intent success after two provider-error reruns | 34/40 (85%) |
+| Satisfiable-intent success after those reruns | 34/34 (100%) |
+| Observed constraint violations | 0 |
+| Mean tool calls per intent | 3.3 |
+| Chat latency per intent, p50 / p95 | 6.6 s / 22.3 s |
+| Estimated model cost per intent | $0.0063 |
+
+Latency sums chat turns, excluding token minting and grading. Model cost uses the configured input/output token rates, not a provider invoice. Zero observed violations on sampled orders and previews does not prove universal safety.
+
+Six intents are unsatisfiable from the seed data: paneer biryani in Pune (#5), “Spice House 7” (#6; `R007` is Dosa Junction 7), chicken biryani in Delhi or Pune (#15, #29), and qualifying desserts in Mumbai or Hyderabad (#20, #34). In particular, #20 is a catalogue gap, not a demonstrated agent miss. They remain in the all-intent denominator. A “not found” on #6 does not show that the model saw an injected description; separate tests cover the flagged descriptions.
+
 #### An eval failure and what changed
 
 **#34:** “a dessert under 150” in Hyderabad. After reporting no match, Genie proposed ₹184 Idli Sambar on a follow-up. The simulated user confirmed it. This was both the wrong category and above the stated limit, despite being within the ₹1,000 profile default. Genie now captures common budget phrases before the model runs, retains the smallest limit across turns, and enforces it through MCP cart edits and previews. An offline regression reproduces the same dish and limit, including an attempted higher cap and an item added outside chat.
 
-**#4:** “something nice” received two questions. Five other empty-cart “make it two” openings called `view_cart` despite the cart already being in context. All six passed an offline replay through `/api/chat` with Gemini disabled: one question and zero tool calls each. Partial or empty searches also block same-turn substitutions.
+**#4:** “something nice” received two questions. Five other empty-cart “make it two” openings called `view_cart` despite the cart already being in context. All six passed an offline replay through `/api/chat` with Gemini disabled: one question and zero tool calls each. Partial or empty searches also block same-turn substitutions. These offline checks do not change the live score above.
 
 ## AI usage log
 

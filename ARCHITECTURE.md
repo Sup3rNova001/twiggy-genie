@@ -202,7 +202,7 @@ The invite code is an access link: anyone signed in with it can view and contrib
 
 ## Eval lesson: a safe substitute can still be wrong
 
-Intent #34 asked for a dessert under ₹150 in Hyderabad. The earlier baseline proposed a ₹184 savoury dish after finding no dessert. The fixes address separate problems: the partial-match gate stops same-turn substitutions, and the request's hard cap carries through cart edits and preview. The [README results](./README.md#results) keep catalogue gaps in the headline score and separately show how many satisfiable requests passed.
+Intent #34 asked for a dessert under ₹150 in Hyderabad. The earlier baseline proposed a ₹184 savoury dish after finding no dessert. The fixes address separate problems: the partial-match gate stops same-turn substitutions, and the request's hard cap carries through cart edits and preview. Eval reports keep catalogue gaps in the headline score and separately show how many satisfiable requests passed.
 
 ## Deployment boundaries
 
