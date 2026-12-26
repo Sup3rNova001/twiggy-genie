@@ -174,7 +174,7 @@ export function ProfilePage() {
       <details open={showToken} onToggle={(e) => setShowToken((e.target as HTMLDetailsElement).open)}>
         <summary className="small">Use Twiggy from Claude / Cursor (MCP bearer token)</summary>
         <p className="tiny muted">
-          MCP endpoint: <code>{API_URL}/mcp</code>. Send this token as <code>Authorization: Bearer …</code>. Keep it
+          MCP endpoint: <code>{API_URL || window.location.origin}/mcp</code>. Send this token as <code>Authorization: Bearer …</code>. Keep it
           secret.
         </p>
         {showToken && (

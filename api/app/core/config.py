@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -31,6 +32,8 @@ class Settings(BaseSettings):
     jwt_ttl_hours: int = 24 * 7
     public_base_url: str = "http://localhost:8000"
     web_base_url: str = "http://localhost:5173"
+    # Built React app (web/dist). When set, the API also serves the UI, so one origin hosts everything.
+    web_dist: str | None = None
     railway_public_domain: str | None = None
     port: int | None = Field(default=None, ge=1, le=65535)
     cors_origins: str = "*"
@@ -80,6 +83,20 @@ class Settings(BaseSettings):
         }:
             return f"https://{self.railway_public_domain}"
         return self.public_base_url.rstrip("/")
+
+    @property
+    def web_dist_path(self) -> Path | None:
+        if not self.web_dist:
+            return None
+        path = Path(self.web_dist)
+        return path if (path / "index.html").is_file() else None
+
+    @property
+    def resolved_web_base_url(self) -> str:
+        # A same-origin UI owns invite links, even if WEB_BASE_URL still names an old separate front end.
+        if self.web_dist_path:
+            return self.resolved_public_base_url
+        return self.web_base_url.rstrip("/")
 
     @property
     def resolved_mcp_url(self) -> str:

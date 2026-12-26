@@ -59,7 +59,7 @@ def _group_out(g: GroupCart, viewer_id: str, order_status: str | None = None) ->
     return GroupOut(
         group_id=g.id,
         share_code=g.share_code,
-        share_url=f"{get_settings().web_base_url.rstrip('/')}/group/{g.share_code}",
+        share_url=f"{get_settings().resolved_web_base_url}/group/{g.share_code}",
         is_host=g.host_user_id == viewer_id,
         restaurant_id=g.restaurant_id,
         restaurant_name=g.restaurant.name,

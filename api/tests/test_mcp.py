@@ -34,6 +34,17 @@ def test_hosted_mcp_uses_container_port_and_advertises_public_domain(monkeypatch
     assert overridden.resolved_public_base_url == "https://api.example.org"
 
 
+def test_same_origin_ui_overrides_a_stale_separate_web_origin(monkeypatch, tmp_path):
+    monkeypatch.delenv("PUBLIC_BASE_URL")
+    monkeypatch.setenv("RAILWAY_PUBLIC_DOMAIN", "twiggy.example.com")
+    monkeypatch.setenv("WEB_BASE_URL", "https://old-frontend.vercel.app")
+    assert Settings(_env_file=None).resolved_web_base_url == "https://old-frontend.vercel.app"
+
+    (tmp_path / "index.html").write_text("<!doctype html>")
+    monkeypatch.setenv("WEB_DIST", str(tmp_path))
+    assert Settings(_env_file=None).resolved_web_base_url == "https://twiggy.example.com"
+
+
 async def test_mcp_requires_bearer_token(client):
     r = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert r.status_code == 401

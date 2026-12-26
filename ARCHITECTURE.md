@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart LR
-    Web["Genie web app (React / Vercel)"]
+    Web["Genie web app (React, served by the API on the same domain)"]
     Client["External assistant or MCP Inspector"]
     Model["Gemini"]
     DB[("Postgres on Railway / local SQLite")]
@@ -208,7 +208,7 @@ Intent #34 asked for a dessert under ₹150 in Hyderabad. The earlier baseline p
 
 Keep a modular monolith for this catalogue (120 restaurants, 3,000 dishes). Splitting commerce, MCP and Genie into separate deployments would add network and release coordination without removing the need for shared checkout transactions. Keep model construction in `runtime.make_llm`, protocol translation in the adapters, and business rules in services.
 
-Vercel builds the React app from `web` and rewrites login, profile, chat history and group links to the SPA. `VITE_API_URL` points to Railway at build time. Railway runs migrations, then starts FastAPI with `/health` as its readiness check. The demo login creates a new user via `/api/eval/token` and loads `/api/me`; it does not use shared credentials.
+A single Railway service builds the React app in the first Docker stage (`VITE_API_URL=/`, same origin) and serves it from FastAPI, next to `/api/*` and `/mcp`. One domain therefore needs no CORS, and SSE and MCP streams don't pass through another proxy. The SPA routes are registered explicitly, so they can never shadow `/mcp`. Railway runs migrations, then starts FastAPI with `/health` as its readiness check. A Vercel build of `web` (with `VITE_API_URL` pointing to Railway) remains an optional mirror. The demo login creates a new user via `/api/eval/token` and loads `/api/me`; it does not use shared credentials.
 
 Public MCP discovery uses `PUBLIC_BASE_URL` or Railway's public HTTPS domain instead of a local development URL. Genie's authenticated HTTP client uses the container's assigned `PORT` on loopback when available. This keeps the same `/mcp` transport and authorization checks without routing requests back through the public proxy. Explicit `MCP_URL` takes precedence. A healthy REST endpoint alone does not test this connection: add one dish to a new user's cart and send “make it two” to `/api/chat` to exercise discovery, update and preview without Gemini.
 

@@ -6,6 +6,6 @@
 **/.env
 **/.env.*
 api/evals/results.*
-web
-.git
+web/node_modules
+web/dist
 *.tmp

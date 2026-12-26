@@ -4,11 +4,13 @@ Order food from any MCP-capable assistant (Claude, ChatGPT, Cursor, Gemini) or f
 
 > "order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian"
 
-**[Open Genie](https://twiggy-genie-ip7a.vercel.app/)** · [API](https://twiggy-genie-production-dadfc3be.up.railway.app/docs) · [Health](https://twiggy-genie-production-dadfc3be.up.railway.app/health) · [MCP endpoint](https://twiggy-genie-production-dadfc3be.up.railway.app/mcp) (authenticated Streamable HTTP, not a browser page)
+**Live (one domain): [Open Genie](https://twiggy-genie-production-dadfc3be.up.railway.app/)** · [API docs](https://twiggy-genie-production-dadfc3be.up.railway.app/docs) · [Health](https://twiggy-genie-production-dadfc3be.up.railway.app/health) · MCP endpoint `https://twiggy-genie-production-dadfc3be.up.railway.app/mcp` (authenticated Streamable HTTP, not a browser page) · Test token `POST https://twiggy-genie-production-dadfc3be.up.railway.app/api/eval/token`
+
+The same Railway service serves the web UI at `/`, the REST API at `/api/*` and MCP at `/mcp`. A [Vercel mirror of the UI](https://twiggy-genie-ip7a.vercel.app/) talks to that API.
 
 ## Test login / reviewer demo
 
-1. In a private browser window, open [Genie](https://twiggy-genie-ip7a.vercel.app/) and select **Try a demo account**. Each click creates a fresh Bengaluru user with a vegetarian diet, peanut exclusion, ₹500 default budget and empty cart. No shared password is needed. For a returning account, sign up with your own email and password instead.
+1. In a private browser window, open [Genie](https://twiggy-genie-production-dadfc3be.up.railway.app/) and select **Try a demo account**. Each click creates a fresh Bengaluru user with a vegetarian diet, peanut exclusion, ₹500 default budget and empty cart. No shared password is needed. For a returning account, sign up with your own email and password instead.
 2. Try `something nice` for a single clarification question, then the request above. Review the tool trace and cart. Say `make it two` to edit the quantity; if that would exceed the stated ₹300 cap, Genie must refuse the increase.
 3. Review the preview before saying **yes**. Orders are simulated, not dispatched. Use a new chat to reset conversational limits and clear the cart separately to start over.
 4. To demo the features added in this repository revision, reload a saved conversation or ask “Start a group order for Chaat Hub 1.” Copy the invite into a second signed-in session. Have that user add their own dish, then ask Genie to preview the group order as the host. Deployment of this revision has not been re-verified.
@@ -67,8 +69,9 @@ On Windows PowerShell use `Copy-Item .env.example .env` in each terminal instead
 | `DATABASE_URL`, `CHECKPOINTER` | SQLite file locally, Postgres on Railway. `auto` keeps durable Genie memory; `memory` is for development and tests. |
 | `JWT_SECRET`, `JWT_TTL_HOURS` | Server-only JWT signing secret and login lifetime. Use a strong random secret. |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Tool-calling model for Genie. Commerce and MCP do not need a Gemini key. |
-| `PUBLIC_BASE_URL`, `WEB_BASE_URL`, `CORS_ORIGINS` | Public API origin for MCP discovery, web origin for invite links, and allowed browser origins. |
-| `VITE_API_URL` | Public API origin used by the web build. |
+| `PUBLIC_BASE_URL`, `WEB_BASE_URL`, `CORS_ORIGINS` | Public API origin for MCP discovery, web origin for invite links, and allowed browser origins. When the API serves the UI (`WEB_DIST`), invite links always use the API's public origin, and `WEB_BASE_URL` is ignored. |
+| `WEB_DIST` | Folder containing the built UI. Set to `/srv/web` in `api/Dockerfile`, so one domain serves UI, API and MCP. Leave it unset for local development. |
+| `VITE_API_URL` | Public API origin used by the web build. `/` means same origin (used by `api/Dockerfile`). |
 
 Re-seed manually: `uv run python -m scripts.seed [--force]`.
 
@@ -245,9 +248,9 @@ Six intents are unsatisfiable from the seed data: paneer biryani in Pune (#5), �
 | Development · This revision | Copilot assisted with chat history, group ordering in Genie and the submission docs. Checked with targeted SQLite, checkout and MCP contract tests and a TypeScript/Vite build; no new hosted run. |
 | Evaluation | Gemini answered the 40 supplied cases. The script grades the results against the supplied dataset. Scripted model tests and offline replays are reported separately from the paid run. |
 
-## Deployment: Railway API and Vercel web
+## Deployment: one Railway service (UI + API + MCP)
 
-The API service uses [`railway.json`](./railway.json) and [`api/Dockerfile`](./api/Dockerfile). Its build context must remain the repository root because the image includes `data/`.
+The API service uses [`railway.json`](./railway.json) and [`api/Dockerfile`](./api/Dockerfile). Its build context must remain the repository root because the image includes `data/` and builds `web/`. The Dockerfile first builds the React app with `VITE_API_URL=/`, then copies it to `/srv/web` (`WEB_DIST`). FastAPI serves it at `/`, `/login`, `/profile`, `/c/*` and `/group/*`, next to `/api/*` and `/mcp`. A single free Railway service therefore provides the whole app on one domain, with no CORS and no extra proxy in front of the SSE and MCP streams.
 
 1. In Railway, create a project from this GitHub repo and add a **PostgreSQL** database.
 2. Deploy the API service from the repo root. In its service settings, use `/railway.json` as the config file (or leave config-as-code discovery enabled). Set:
@@ -256,10 +259,10 @@ The API service uses [`railway.json`](./railway.json) and [`api/Dockerfile`](./a
    - `GEMINI_API_KEY` to your Gemini key; without it, commerce and MCP work but Genie chat cannot call a model.
    - `AUTO_SEED=true`, `EVAL_ENABLED=true`, `GEMINI_MODEL` set to a tool-calling Gemini model available to your key. The measured run used `gemini-3.5-flash-lite`.
    - `PUBLIC_BASE_URL` to the API's public HTTPS origin. With the local default, Railway's `RAILWAY_PUBLIC_DOMAIN` supplies the public origin for MCP metadata. Leave `MCP_URL` unset so Genie uses `http://127.0.0.1:$PORT/mcp` inside the API container. An explicit `MCP_URL` overrides this for separate servers or isolated evals.
-   - `WEB_BASE_URL` and `CORS_ORIGINS` to the web service's exact public origin, e.g. `https://twiggy-genie-ip7a.vercel.app` (no trailing slash).
-   Generate a public domain for the API. Railway injects `PORT`; the container runs migrations and starts Uvicorn on it. Wait for `/health` to pass before deploying the web service.
-3. Import the repo in Vercel, set **Root Directory** to `web`, select Vite, set `VITE_API_URL` to the public API origin before building and deploy. [web/vercel.json](./web/vercel.json) rewrites direct login, profile, chats and group invites to the React entry point. Alternatively, deploy `web` on Railway using [web/railway.json](./web/railway.json) and [web/Dockerfile](./web/Dockerfile).
-4. Check the API's `CORS_ORIGINS` against the final web domain. Open `/login` in a fresh browser session, test the demo and reload `/profile` and a group invite. Test `/api/eval/token` and `/mcp` separately using Inspector.
+   - `WEB_BASE_URL` and `CORS_ORIGINS`: not needed on a single domain. Invite links use the Railway domain even if an older `WEB_BASE_URL` still points at Vercel. Keep `CORS_ORIGINS` only if you also run a separate web front end, such as the Vercel mirror, e.g. `https://twiggy-genie-ip7a.vercel.app` (no trailing slash).
+   Generate a public domain for the API. Railway injects `PORT`; the container runs migrations and starts Uvicorn on it. Open the domain root to get the UI.
+3. Optional separate front end: import the repo in Vercel, set **Root Directory** to `web`, select Vite, set `VITE_API_URL` to the public API origin before building and deploy. [web/vercel.json](./web/vercel.json) rewrites direct login, profile, chats and group invites to the React entry point. Alternatively, deploy `web` on Railway using [web/railway.json](./web/railway.json) and [web/Dockerfile](./web/Dockerfile).
+4. Open `/login` on the Railway domain in a fresh browser session, test the demo and reload `/profile` and a group invite. Test `/api/eval/token` and `/mcp` separately using Inspector.
 
 Railway's API image runs `alembic upgrade head` before starting the server; the app then checks/creates tables and seeds the dataset on first start. Use Postgres in production and check that `/health` reports `chat_memory: "postgres"` without `degraded: true`. Keep one worker and replica: same-thread exclusion is process-local even with a durable checkpointer. MCP itself is stateless.
 

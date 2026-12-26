@@ -1,11 +1,13 @@
 import contextlib
 import logging
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.agent import checkpointing
 from app.core.config import Settings, get_settings
@@ -78,6 +80,32 @@ app.include_router(commerce.router)
 app.include_router(group.router)
 app.include_router(chat.router)
 app.include_router(chats.router)
+
+
+def _serve_web(dist: Path) -> None:
+    """Serve the built React app. Routes are explicit so /mcp and /api/* are never shadowed."""
+    index = dist / "index.html"
+
+    def file_route(file: Path, headers: dict[str, str] | None = None):
+        async def serve() -> FileResponse:
+            return FileResponse(file, headers=headers)
+
+        return serve
+
+    spa = file_route(index, {"Cache-Control": "no-cache"})
+    for path in ("/", "/login", "/profile", "/group", "/group/{code}", "/c/{thread_id}"):
+        app.add_api_route(path, spa, methods=["GET", "HEAD"], include_in_schema=False)
+    for file in dist.iterdir():
+        if file.is_file() and file.name != "index.html":
+            app.add_api_route(
+                f"/{file.name}", file_route(file), methods=["GET", "HEAD"], include_in_schema=False
+            )
+    if (dist / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+
+if settings.web_dist_path:
+    _serve_web(settings.web_dist_path)
 
 # MCP Streamable HTTP endpoint at /mcp (plus OAuth protected-resource metadata). Mounted last so the
 # FastAPI routes above take precedence.
