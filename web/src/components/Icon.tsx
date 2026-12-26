@@ -19,6 +19,9 @@ const paths = {
   down: 'm6 9 6 6 6-6',
   close: 'M6 6l12 12M18 6 6 18',
   link: 'M10 14a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2m2 5a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  edit: 'M4 20h4L19 9l-4-4L4 16Zm9-13 4 4',
+  trash: 'M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3',
 }
 
 export function Icon({ name, size = 20 }: { name: keyof typeof paths; size?: number }) {
